@@ -9432,7 +9432,7 @@ function bkRender() {
           <span class="fl-ico" style="background:#5e3a2d; color:#ffb48f;">${FOLDER_ICO}</span>
           <span class="fl-text"><span class="fl-name" dir="auto">${escapeHtml(f.name)}</span><span class="fl-meta">${n} file${n === 1 ? '' : 's'}</span></span>
         </button><button class="dots" data-itemmenu="pdffolder:${f.id}" title="More" aria-label="More options">⋮</button></div>`;
-      }).join('') + filesHere.map(x => `<div class="fl-wrap"><button class="fl-item" data-pdfopen="${x.id}" title="Open">
+      }).join('') + filesHere.map(x => `<div class="fl-wrap"><button class="fl-item" data-pdfopen="${x.id}" draggable="true" title="Open — or drag it out (to your desktop or a folder)">
           ${flIcon({ name: x.name, type: 'application/pdf' })}
           <span class="fl-text"><span class="fl-name" dir="auto">${escapeHtml(x.name)}</span><span class="fl-meta" dir="ltr">${x.pages ? x.pages + ' page' + (x.pages > 1 ? 's' : '') + ' · ' : ''}${flSize(x.size || 0)} · ${new Date(x.t).toLocaleDateString('en-GB')}</span></span>
         </button><button class="dots" data-itemmenu="pdffile:${x.id}" title="More" aria-label="More options">⋮</button></div>`).join('') + booksHere.map(x => `<div class="fl-wrap"><button class="fl-item" data-bkopen="${x.id}">
@@ -10329,6 +10329,26 @@ document.addEventListener('dragstart', e => {
   if (!url || url === 'loading') { e.preventDefault(); flPrepDrag(f.id); toast('Getting the file ready — drag it again in a second'); return; }
   const type = f.type || 'application/octet-stream';
   try { e.dataTransfer.setData('DownloadURL', `${type}:${f.name.replace(/:/g, '-')}:${url}`); } catch (err) {}
+  e.dataTransfer.effectAllowed = 'copy';
+});
+// PDF Studio: drag a saved PDF straight out of the site (no download step)
+const pdfDragUrl = {};
+function pdfPrepDrag(id) {
+  if (pdfDragUrl[id]) return;
+  const x = pdfFiles.find(y => y.id === id); if (!x) return;
+  pdfDragUrl[id] = 'loading';
+  fetch(bkUrl(x.a)).then(r => { if (!r.ok) throw 0; return r.blob(); })
+    .then(b => { pdfDragUrl[id] = URL.createObjectURL(new Blob([b], { type: 'application/pdf' })); })
+    .catch(() => { delete pdfDragUrl[id]; });
+}
+document.addEventListener('pointerover', e => { const it = e.target.closest && e.target.closest('[data-pdfopen]'); if (it) pdfPrepDrag(it.dataset.pdfopen); }, { passive: true });
+document.addEventListener('dragstart', e => {
+  const it = e.target.closest && e.target.closest('[data-pdfopen]'); if (!it) return;
+  const x = pdfFiles.find(y => y.id === it.dataset.pdfopen); if (!x) return;
+  const url = pdfDragUrl[x.id];
+  if (!url || url === 'loading') { e.preventDefault(); pdfPrepDrag(x.id); toast('Getting the PDF ready — drag it again in a second'); return; }
+  const name = (/\.pdf$/i.test(x.name) ? x.name : x.name + '.pdf').replace(/:/g, '-');
+  try { e.dataTransfer.setData('DownloadURL', `application/pdf:${name}:${url}`); } catch (err) {}
   e.dataTransfer.effectAllowed = 'copy';
 });
 async function flGetBlob(f) {
