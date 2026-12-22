@@ -9986,9 +9986,45 @@ ITEM_ACTIONS.pdffile = {
       });
     });
   },
-  tools: [['move', '📁', 'Move to folder…']],
-  tool: (id, k) => { if (k === 'move') bkMovePdf(id); },
+  tools: [['move', '📁', 'Move to folder…'], ['clear', '✨', 'Make clearer']],
+  tool: (id, k) => { if (k === 'move') bkMovePdf(id); else if (k === 'clear') bkClearPdf(id); },
 };
+// ✨ Make clearer: for a PDF that was saved with “Clearer: off”
+async function bkClearPdf(id) {
+  const x = bkFindPdf(id); if (!x) return;
+  try {
+    const assets = await bkAssets(); if (!assets || !store.db) throw new Error('Wait until it says “Saved”');
+    bkProgress(0.02, 'Opening the PDF…');
+    const lib = await loadPdfJs();
+    if (!window.PDFLib) await loadScript(PDFLIB);
+    const bytes = new Uint8Array(await (await bkSavedBlob(x)).arrayBuffer());
+    const src = await lib.getDocument({ data: bytes }).promise;
+    const out = await PDFLib.PDFDocument.create();
+    for (let i = 1; i <= src.numPages; i++) {
+      bkProgress(0.05 + 0.85 * (i - 1) / src.numPages, `Making page ${i} of ${src.numPages} clearer…`);
+      const pg = await src.getPage(i); const vp0 = pg.getViewport({ scale: 1 });
+      const vp = pg.getViewport({ scale: Math.min(4, 1800 / Math.max(vp0.width, vp0.height)) });
+      const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+      await pg.render({ canvasContext: cx, viewport: vp }).promise;
+      const e = bkEnhance(c);
+      const jpg = await new Promise(r => e.toBlob(r, 'image/jpeg', 0.9));
+      const img = await out.embedJpg(new Uint8Array(await jpg.arrayBuffer()));
+      const page = out.addPage([vp0.width, vp0.height]);
+      const k = Math.min(vp0.width / img.width, vp0.height / img.height);
+      const w = img.width * k, h = img.height * k;
+      page.drawImage(img, { x: (vp0.width - w) / 2, y: (vp0.height - h) / 2, width: w, height: h });
+    }
+    bkProgress(0.93, 'Saving…');
+    const blob = new Blob([await out.save()], { type: 'application/pdf' });
+    if (blob.size > 20 * 1024 * 1024) throw new Error('The clearer PDF is over 20 MB — too big to keep');
+    const up = await assets.upload(blob, upName(x.name)); bkUrlCache[up.id] = up.url;
+    const old = x.a; x.a = up.id; x.size = blob.size; x.t = Date.now(); delete pdfDragUrl[x.id];
+    save(); bkRender(); bkProgress(1, 'Done');
+    toast('Done — the PDF is clearer ✨');
+    try { await assets.delete(old); } catch (e) {}
+  } catch (e) { console.error(e); bkProgress(1, ''); toastErr('Make clearer', e); }
+}
 async function bkMovePdf(id) {
   const x = bkFindPdf(id); if (!x) return;
   const r = await bkAskFolder(x.folder || '', x.name); if (!r) return;
