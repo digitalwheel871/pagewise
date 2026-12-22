@@ -9257,7 +9257,9 @@ const upName = n => DRIVE_MODE && n ? { name: String(n).replace(/[\\/:*?"<>|]+/g
 async function bkAssets() { try { return (window.claude && typeof window.claude.use === 'function') ? await window.claude.use('assets') : null; } catch (e) { return null; } }
 function bkProgress(x, t) {
   const box = document.getElementById('bkProgress'); if (!box) return;
+  clearTimeout(bkProgress.t);
   if (x == null) { box.hidden = true; return; }
+  if (x >= 1) bkProgress.t = setTimeout(() => { box.hidden = true; }, t ? 1200 : 0);   // finished: hide by itself
   box.hidden = false; document.getElementById('bkBar').style.width = Math.round(x * 100) + '%'; document.getElementById('bkProgText').textContent = t || ''; document.getElementById('bkProgPct').textContent = Math.round(x * 100) + '%';
 }
 // the book's own page number, read from the text near the top or bottom of the page (when the PDF has real text)
