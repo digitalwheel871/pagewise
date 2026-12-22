@@ -9252,6 +9252,8 @@ async function restoreAll(file) {
     setTimeout(() => location.reload(), 1200);
   } catch (e) { console.error(e); bkProgress(1, ''); toast('Restore failed: ' + (e.message || e)); store.ready = !!store.db; }
 }
+// Drive only: give files in Drive a readable name (Claude's storage takes no name)
+const upName = n => DRIVE_MODE && n ? { name: String(n).replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120) } : undefined;
 async function bkAssets() { try { return (window.claude && typeof window.claude.use === 'function') ? await window.claude.use('assets') : null; } catch (e) { return null; } }
 function bkProgress(x, t) {
   const box = document.getElementById('bkProgress'); if (!box) return;
@@ -9323,7 +9325,7 @@ async function bkAddOne(file, assets) {
     const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
     await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
     const cb = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
-    const up = await assets.upload(cb); cover = up.id; bkUrlCache[up.id] = up.url;
+    const up = await assets.upload(cb, upName(name + ' - cover.jpg')); cover = up.id; bkUrlCache[up.id] = up.url;
   } catch (e) {}
   // the PDF itself — in pieces of up to 19 MB, each a proper PDF
   const parts = [];
@@ -9331,7 +9333,7 @@ async function bkAddOne(file, assets) {
   try {
     if (bytes.length <= BK_PART) {
       bkProgress(0.3, `Saving “${name}”…`);
-      const up = await assets.upload(new Blob([bytes], { type: 'application/pdf' }));
+      const up = await assets.upload(new Blob([bytes], { type: 'application/pdf' }), upName(/\.pdf$/i.test(name) ? name : name + '.pdf'));
       created.push(up.id); bkUrlCache[up.id] = up.url;
       parts.push({ a: up.id, n: pages, size: bytes.length });
     } else {
@@ -9351,7 +9353,7 @@ async function bkAddOne(file, assets) {
         }
         if (out.length > 20 * 1024 * 1024) throw new Error(`Page ${start + 1} alone is over 20 MB — this book can't be kept`);
         bkProgress(0.1 + 0.85 * (start / pages), `Saving “${name}” — pages ${start + 1}–${start + n} of ${pages}`);
-        const up = await assets.upload(new Blob([out], { type: 'application/pdf' }));
+        const up = await assets.upload(new Blob([out], { type: 'application/pdf' }), upName(`${String(name).replace(/\.pdf$/i, '')} (pages ${start + 1}-${start + n}).pdf`));
         created.push(up.id); bkUrlCache[up.id] = up.url;
         parts.push({ a: up.id, n, size: out.length });
         start += n;
@@ -9963,7 +9965,7 @@ async function bkSavePdf(blob, name, pages, folder) {
   const assets = await bkAssets();
   if (!assets || !store.db) throw new Error('Wait until it says “Saved to your account”');
   if (blob.size > 20 * 1024 * 1024) throw new Error('This PDF is over 20 MB — too big to keep here (download it instead)');
-  const up = await assets.upload(blob); bkUrlCache[up.id] = up.url;
+  const up = await assets.upload(blob, upName(/\.pdf$/i.test(name) ? name : name + '.pdf')); bkUrlCache[up.id] = up.url;
   const x = { id: 'p' + Date.now() + Math.floor(Math.random() * 1000), a: up.id, name, size: blob.size, pages, t: Date.now(), folder: folder || null };
   pdfFiles.unshift(x); save();
   return x;
@@ -10040,7 +10042,7 @@ async function bkPdfsIntoFolder(list) {
     bkProgress((k + 0.5) / pdfs.length, `Saving “${f.name}”…`);
     try {
       let pages = null; try { const lib = await loadPdfJs(); pages = (await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise).numPages; } catch (e) {}
-      const up = await assets.upload(new Blob([await f.arrayBuffer()], { type: 'application/pdf' })); bkUrlCache[up.id] = up.url;
+      const up = await assets.upload(new Blob([await f.arrayBuffer()], { type: 'application/pdf' }), upName(f.name)); bkUrlCache[up.id] = up.url;
       b.saved = b.saved || []; b.saved.unshift({ id: 's' + Date.now() + k, a: up.id, name: f.name, size: f.size, t: Date.now(), pages });
       ok++;
     } catch (e) { toastErr('Add PDF', e); }
@@ -10055,7 +10057,7 @@ async function bkKeepCopy(b, blob, name, pages) {
   if (blob.size > 20 * 1024 * 1024) { toast('This PDF is over 20 MB — downloaded, but too big to keep here'); return; }
   try {
     bkProgress(0.97, 'Keeping a copy in “Saved files”…');
-    const up = await assets.upload(blob); bkUrlCache[up.id] = up.url;
+    const up = await assets.upload(blob, upName(/\.pdf$/i.test(name) ? name : name + '.pdf')); bkUrlCache[up.id] = up.url;
     b.saved = b.saved || [];
     b.saved.unshift({ id: 's' + Date.now(), a: up.id, name: name.replace(/^.*? - (?=.*? - )/, ''), size: blob.size, t: Date.now(), pages });
     save(); bkRenderSaved(b);
@@ -10177,7 +10179,7 @@ function bkAddImages(files) {
           const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(im, 0, 0);
           f = await new Promise(z => c.toBlob(z, 'image/jpeg', 0.94));
         }
-        const up = await assets.upload(f);
+        const up = await assets.upload(f, upName(`${b.name} - picture ${(b.imgs || []).length + 1}.${/png/.test(f.type) ? 'png' : 'jpg'}`));
         bkUrlCache[up.id] = up.url;
         b.imgs.push({ a: up.id, size: f.size, n: null });
         ok++;
