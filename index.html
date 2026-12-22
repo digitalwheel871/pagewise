@@ -748,6 +748,15 @@
   .stor-row .stor-bar { width:100%; height:10px; } .stor-row small { opacity:.7; font-size:12px; }
   /* Ask Claude is hidden for now (AI_ON = false). Set AI_ON true to bring it back. */
   html.no-ai [data-ai], html.no-ai #aiPanel { display:none !important; }
+  #drvGate { position:fixed; inset:0; z-index:9999; background:rgba(12,18,16,.82); backdrop-filter:blur(6px); display:none; align-items:center; justify-content:center; }
+  #drvGate.open { display:flex; }
+  .drv-card { background:#26332e; border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:30px 28px; width:min(420px,92vw); text-align:center; color:#e8efe9; box-shadow:0 20px 60px rgba(0,0,0,.45); }
+  .drv-card h2 { margin:8px 0 8px; font-size:21px; } .drv-card p { opacity:.8; font-size:14px; line-height:1.55; margin:0 0 18px; }
+  .drv-ico { font-size:38px; }
+  .drv-btn { display:inline-flex; align-items:center; gap:10px; background:#fff; color:#1f1f1f; border:0; border-radius:999px; padding:11px 22px; font:inherit; font-weight:600; font-size:15px; cursor:pointer; }
+  .drv-btn:hover { filter:brightness(.95); }
+  .drv-msg { color:#ffb4a8 !important; min-height:1em; margin:14px 0 0 !important; }
+  .stor-move { margin:14px 0 4px; padding:12px 14px; border:1px dashed var(--line); border-radius:12px; display:flex; flex-direction:column; gap:6px; } .stor-move span { font-size:12.5px; opacity:.75; } .stor-move button { align-self:flex-start; margin-top:4px; }
   .site-foot {
     border-top: 1px solid var(--line-soft);
     padding: 12px 28px;
@@ -1788,6 +1797,226 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 // =====================================================================
+//  Google Drive storage (only on the site's own address, e.g. github.io)
+//  Inside Claude this whole block does nothing.
+// =====================================================================
+const GOOGLE_CLIENT_ID = '117840476404-plu9kekm4ccp5of3ag8is78ruo2r9m1t.apps.googleusercontent.com';
+const DRIVE_MODE = /\.github\.io$/i.test(location.hostname) || /[?&]drive=1\b/.test(location.search);
+const DRV = (() => {
+  if (!DRIVE_MODE) return null;
+  const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  const API = 'https://www.googleapis.com/drive/v3/';
+  const UP = 'https://www.googleapis.com/upload/drive/v3/files';
+  const BASE = 'data/users/me';
+  const LSK = 'pw-drive-v1';
+  let tok = null, tokenClient = null, waiters = [], folders = null, idx = null, ready = null;
+  const chains = {};
+
+  // ---------- tiny IndexedDB (shared with sw.js) ----------
+  let dbp = null;
+  function idb() {
+    if (!dbp) dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('pagewise-drive', 1);
+      r.onupgradeneeded = () => { const d = r.result; ['kv', 'amap', 'docs'].forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); }); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return dbp;
+  }
+  async function iget(store, key) { const d = await idb(); return new Promise(res => { const q = d.transaction(store).objectStore(store).get(key); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); }
+  async function iset(store, key, val) { const d = await idb(); return new Promise(res => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).put(val, key); t.oncomplete = () => res(); t.onerror = () => res(); }); }
+  async function idel(store, key) { const d = await idb(); return new Promise(res => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).delete(key); t.oncomplete = () => res(); t.onerror = () => res(); }); }
+
+  // ---------- service worker: serves pictures/PDFs from Drive at _blob/<id> ----------
+  const swReady = ('serviceWorker' in navigator) ? navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+    if (navigator.serviceWorker.controller) return;
+    return new Promise(res => { navigator.serviceWorker.addEventListener('controllerchange', res, { once: true }); setTimeout(res, 3000); });
+  }).catch(e => console.warn('service worker', e)) : Promise.resolve();
+
+  // ---------- sign in ----------
+  function loadGis() {
+    if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+    return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = res; s.onerror = () => rej(new Error('Could not load Google sign-in')); document.head.appendChild(s); });
+  }
+  function saveTok(t) { tok = t; try { localStorage.setItem(LSK + '-tok', JSON.stringify(t)); } catch (e) {} iset('kv', 'token', t); }
+  function validTok() { if (!tok) { try { tok = JSON.parse(localStorage.getItem(LSK + '-tok') || 'null'); } catch (e) { tok = null; } } return tok && tok.exp - Date.now() > 60000 ? tok.t : null; }
+  async function initClient() {
+    await loadGis();
+    if (tokenClient) return;
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID, scope: SCOPE,
+      callback: r => {
+        if (r && r.access_token) { saveTok({ t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 }); hideGate(); const w = waiters; waiters = []; w.forEach(f => f(r.access_token)); }
+        else gateMsg('Sign-in did not finish — press the button again.');
+      },
+      error_callback: () => gateMsg('Sign-in was closed — press the button again.'),
+    });
+  }
+  function getToken() {
+    const t = validTok(); if (t) return Promise.resolve(t);
+    return new Promise(res => { waiters.push(res); showGate(); });
+  }
+  // the sign-in card
+  function showGate() {
+    let g = document.getElementById('drvGate');
+    if (!g) {
+      g = document.createElement('div'); g.id = 'drvGate';
+      g.innerHTML = `<div class="drv-card"><div class="drv-ico">☁️</div><h2>Connect your Google Drive</h2>
+        <p>Pagewise keeps your notebooks, pictures and files in your own Google Drive (folder “Pagewise”).</p>
+        <button id="drvGo" class="drv-btn"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google</button>
+        <p class="drv-msg" id="drvMsg"></p></div>`;
+      document.body.appendChild(g);
+      g.querySelector('#drvGo').addEventListener('click', async () => {
+        gateMsg('');
+        try { await initClient(); tokenClient.requestAccessToken({ prompt: localStorage.getItem(LSK + '-ok') ? '' : 'consent', login_hint: 'digitalwheel871@gmail.com' }); localStorage.setItem(LSK + '-ok', '1'); }
+        catch (e) { gateMsg(e.message || 'Could not open Google sign-in'); }
+      });
+    }
+    g.classList.add('open');
+    initClient().catch(() => {});
+  }
+  function hideGate() { const g = document.getElementById('drvGate'); if (g) g.classList.remove('open'); }
+  function gateMsg(t) { const m = document.getElementById('drvMsg'); if (m) m.textContent = t; }
+
+  // ---------- Drive REST ----------
+  async function api(method, url, body, headers, retried) {
+    const t = await getToken();
+    const r = await fetch(url.startsWith('http') ? url : API + url, { method, body, headers: { Authorization: 'Bearer ' + t, ...(headers || {}) } });
+    if (r.status === 401 && !retried) { tok = null; try { localStorage.removeItem(LSK + '-tok'); } catch (e) {} return api(method, url, body, headers, true); }
+    if (r.status === 403 && /storageQuotaExceeded/.test(await r.clone().text())) throw { code: 'quota_exceeded' };
+    if (!r.ok && r.status !== 404) { const txt = await r.text(); throw Object.assign(new Error('Drive ' + r.status + ': ' + txt.slice(0, 200)), { status: r.status }); }
+    return r;
+  }
+  const q = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+  async function listAll(query, fields) {
+    const out = []; let page = '';
+    do {
+      const r = await api('GET', 'files?pageSize=1000&spaces=drive&q=' + encodeURIComponent(query) + '&fields=' + encodeURIComponent('nextPageToken,files(' + fields + ')') + (page ? '&pageToken=' + page : ''));
+      const j = await r.json(); out.push(...(j.files || [])); page = j.nextPageToken || '';
+    } while (page);
+    return out;
+  }
+  async function findOrMakeFolder(name, parent) {
+    const hit = await listAll(`mimeType='application/vnd.google-apps.folder' and trashed=false and name=${q(name)} and ${q(parent)} in parents`, 'id');
+    if (hit[0]) return hit[0].id;
+    const r = await api('POST', 'files?fields=id', JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }), { 'Content-Type': 'application/json' });
+    return (await r.json()).id;
+  }
+  async function multipart(method, url, meta, blob) {
+    const fd = new FormData();
+    fd.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+    fd.append('file', blob);
+    return api(method, url, fd);
+  }
+
+  // ---------- start: folders + index of saved data ----------
+  function start() {
+    if (!ready) ready = (async () => {
+      await getToken();
+      let f = null; try { f = JSON.parse(localStorage.getItem(LSK + '-folders') || 'null'); } catch (e) {}
+      if (f) { const ok = await api('GET', `files/${f.root}?fields=id,trashed`); if (ok.status === 404 || (await ok.json()).trashed) f = null; }
+      if (!f) {
+        const root = await findOrMakeFolder('Pagewise', 'root');
+        f = { root, data: await findOrMakeFolder('Pagewise data (do not edit)', root), files: await findOrMakeFolder('Files', root) };
+        localStorage.setItem(LSK + '-folders', JSON.stringify(f));
+      }
+      folders = f;
+      idx = {};
+      (await listAll(`${q(f.data)} in parents and trashed=false`, 'id,modifiedTime,appProperties')).forEach(x => { const p = x.appProperties && x.appProperties.p; if (p != null) idx[p] = { id: x.id, m: x.modifiedTime }; });
+      const am = await listAll(`${q(f.files)} in parents and trashed=false`, 'id,appProperties');
+      await Promise.all(am.map(x => x.appProperties && x.appProperties.a ? iset('amap', x.appProperties.a, x.id) : null));
+      await swReady;
+    })().catch(e => { ready = null; throw e; });
+    return ready;
+  }
+  const rel = path => { path = String(path).replace(/^\/+/, ''); return path === BASE ? '' : path.startsWith(BASE + '/') ? path.slice(BASE.length + 1) : path; };
+  const parentOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+  const leaf = p => p.slice(p.lastIndexOf('/') + 1);
+  async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k]); } })); }
+  async function readDoc(p) {
+    const e = idx[p]; if (!e) return null;
+    const c = await iget('docs', p);
+    if (c && c.m === e.m) return c.data;
+    const r = await api('GET', `files/${e.id}?alt=media`); if (r.status === 404) return null;
+    const data = await r.json(); iset('docs', p, { m: e.m, data }); return data;
+  }
+  function serial(p, fn) { const run = (chains[p] || Promise.resolve()).catch(() => {}).then(fn); chains[p] = run; return run; }
+
+  // ---------- the db / user / assets the site already talks to ----------
+  const db = {
+    collection(path) {
+      return {
+        async get() {
+          await start(); const c = rel(path), docs = [];
+          const ps = Object.keys(idx).filter(p => parentOf(p) === c);
+          await pool(ps, 6, async p => { const d = await readDoc(p); if (d != null) docs.push({ id: leaf(p), exists: true, data: () => d }); });
+          return { docs, empty: !docs.length, size: docs.length };
+        }
+      };
+    },
+    doc(path) {
+      const p = rel(path);
+      return {
+        async get() { await start(); const d = await readDoc(p); return { id: leaf(p), exists: d != null, data: () => d }; },
+        set(body) {
+          return serial(p, async () => {
+            await start();
+            const blob = new Blob([JSON.stringify(body)], { type: 'application/json' });
+            let r;
+            if (idx[p]) { r = await api('PATCH', `${UP}/${idx[p].id}?uploadType=media&fields=id,modifiedTime`, blob, { 'Content-Type': 'application/json' }); if (r.status === 404) delete idx[p]; }
+            if (!idx[p]) r = await multipart('POST', `${UP}?uploadType=multipart&fields=id,modifiedTime`, { name: p.replace(/\//g, '__') + '.json', parents: [folders.data], appProperties: { p }, mimeType: 'application/json' }, blob);
+            const j = await r.json(); idx[p] = { id: j.id, m: j.modifiedTime }; iset('docs', p, { m: j.modifiedTime, data: JSON.parse(JSON.stringify(body)) });
+          });
+        },
+        delete() {
+          return serial(p, async () => { await start(); const e = idx[p]; if (!e) return; await api('DELETE', `files/${e.id}`); delete idx[p]; idel('docs', p); });
+        },
+      };
+    },
+  };
+  const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf', 'image/svg+xml': 'svg', 'video/mp4': 'mp4' };
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  async function driveIdOf(id) {
+    let d = await iget('amap', id); if (d) return d;
+    await start();
+    const hit = await listAll(`appProperties has { key='a' and value=${q(id)} } and trashed=false`, 'id');
+    if (hit[0]) { await iset('amap', id, hit[0].id); return hit[0].id; }
+    return null;
+  }
+  const blobUrl = id => new URL('_blob/' + id, location.href).pathname;
+  const assets = {
+    async upload(blob, opts) {
+      await start();
+      const type = (opts && opts.type) || blob.type || 'application/octet-stream';
+      const id = (opts && opts.id) || newId();
+      const name = (opts && opts.name) || blob.name || `${id}.${EXT[type] || 'bin'}`;
+      const r = await multipart('POST', `${UP}?uploadType=multipart&fields=id,size`, { name, parents: [folders.files], appProperties: { a: id }, mimeType: type }, blob);
+      const j = await r.json(); await iset('amap', id, j.id);
+      try { const c = await caches.open('pw-blobs-v1'); await c.put(blobUrl(id), new Response(blob, { headers: { 'Content-Type': type } })); } catch (e) {}
+      return { id, url: '_blob/' + id, sizeBytes: +j.size || blob.size, contentType: type };
+    },
+    async list() {
+      await start();
+      const fs = await listAll(`${q(folders.files)} in parents and trashed=false`, 'id,size,mimeType,createdTime,appProperties');
+      let quota = {}; try { quota = (await (await api('GET', 'about?fields=storageQuota')).json()).storageQuota || {}; } catch (e) {}
+      return {
+        assets: fs.filter(x => x.appProperties && x.appProperties.a).map(x => ({ id: x.appProperties.a, url: '_blob/' + x.appProperties.a, contentType: x.mimeType, sizeBytes: +x.size || 0, createdAt: x.createdTime })),
+        usage: { files: fs.length, bytes: +quota.usage || fs.reduce((t, x) => t + (+x.size || 0), 0), maxFiles: 1e6, maxBytes: +quota.limit || 15 * 1073741824, drive: true },
+      };
+    },
+    async delete(id) {
+      const d = await driveIdOf(id); if (!d) return { deleted: false };
+      await api('DELETE', `files/${d}`); await idel('amap', id);
+      try { const c = await caches.open('pw-blobs-v1'); await c.delete(blobUrl(id)); } catch (e) {}
+      return { deleted: true };
+    },
+  };
+  const user = { id: async () => 'me' };
+  window.claude = { use: async name => name === 'db' ? db : name === 'user' ? user : name === 'assets' ? assets : null };
+  return { start, getToken, folders: () => folders, assets, db, BASE };
+})();
+</script>
+<script>
+// =====================================================================
 //  State
 // =====================================================================
 let notebooks = [];      // [{ id, title, pages: [...] }]
@@ -1834,7 +2063,7 @@ let bkView = 'home', bkPdfFolder = null;
 let books = [];       // PDF Studio: { id, name, t, pages, size, parts:[{a: asset id, n: pages, size}], cover, labels: {fileIndex: book page no.} }
 let bkOpenId = null, bkSel = new Set(), bkLast = null, bkDocs = null, bkBusy = false, bkMode = 'book';
 const bkUrlCache = {};                 // asset id → url we can read (set right after upload)
-const bkUrl = id => bkUrlCache[id] || ('/_blob/' + id);
+const bkUrl = id => bkUrlCache[id] || ((DRIVE_MODE ? '_blob/' : '/_blob/') + id);
 let bkObserver = null;
 let aiChats = [];     // Ask Claude conversations: { id, title, t, turns }
 let audios = [];      // sound clips: { id, name, size, type, chunks, t, dur, from }
@@ -1942,7 +2171,7 @@ function setSync(mode, detail) {
   const map = {
     loading: ['Connecting…', ''],
     saving: ['Saving…', ''],
-    cloud: ['Saved to your account ✓', 'ok'],
+    cloud: [DRIVE_MODE ? 'Saved to Google Drive ✓' : 'Saved to your account ✓', 'ok'],
     local: ['Saved on this device', 'warn'],
     error: [detail || "Couldn't save — try again", 'bad'],
   };
@@ -2022,7 +2251,7 @@ async function remoteSave() {
     for (const [id, body] of Object.entries(docs)) {
       const json = JSON.stringify(body);
       if (lastSaved[id] === json) continue;
-      if (json.length > 250000) throw { code: 'too_big' };
+      if (json.length > (DRIVE_MODE ? 20e6 : 250000)) throw { code: 'too_big' };
       await store.db.doc(base + '/' + id).set(body);
       lastSaved[id] = json;
     }
@@ -2127,14 +2356,15 @@ async function connectAccount() {
     if (!uid) { setSync('local'); return; }
     const base = 'data/users/' + uid;
 
-    const timeout = new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), 10000));
+    if (DRIVE_MODE) await DRV.start();
+    const timeout = new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), DRIVE_MODE ? 180000 : 10000));
     const snap = await Promise.race([db.collection(base).get(), timeout]);
 
     store.db = db; store.uid = uid;
     const docsById = {};
     snap.docs.forEach(d => { if (d.exists) docsById[d.id] = JSON.parse(JSON.stringify(d.data())); });
 
-    if (snap.empty || localDirty) {
+    if (snap.empty || (localDirty && !DRIVE_MODE)) {
       // First visit with the account (or edits made while connecting): push what we have.
       Object.entries(docsById).forEach(([id, d]) => { lastSaved[id] = JSON.stringify(d); });
       store.ready = true;
@@ -8934,7 +9164,7 @@ const storCls = p => p >= 85 ? 'high' : p >= 60 ? 'mid' : '';
 async function updateStorMeter() {
   const fill = document.getElementById('storFill'); if (!fill) return;
   const { dbBytes, a } = await storageInfo();
-  const p = Math.max(storPct(dbBytes, DB_MAX), a ? storPct(a.bytes, a.maxBytes) : 0);
+  const p = DRIVE_MODE ? (a ? storPct(a.bytes, a.maxBytes) : 0) : Math.max(storPct(dbBytes, DB_MAX), a ? storPct(a.bytes, a.maxBytes) : 0);
   fill.style.width = p.toFixed(1) + '%'; fill.parentElement.className = 'stor-bar ' + storCls(p);
   document.getElementById('storTxt').textContent = '💾 ' + Math.round(p) + '% used';
 }
@@ -8942,14 +9172,86 @@ async function openStorage() {
   const { dbBytes, a } = await storageInfo();
   const row = (t, u, m, note) => { const p = storPct(u, m); return `<div class="stor-row"><b><span>${t}</span><span dir="ltr">${flSize(u)} / ${flSize(m)}</span></b><span class="stor-bar ${storCls(p)}"><i style="width:${p.toFixed(1)}%"></i></span><small>${Math.round(p)}% · ${note}</small></div>`; };
   openModal(`<h2>💾 Your site's space</h2>
-    ${a ? row('Pictures, PDFs & big files', a.bytes, a.maxBytes, `${a.files} of ${a.maxFiles} files`) : '<p class="layer-hint">Big files: shows once it says “Saved to your account”.</p>'}
-    ${row('Notes, pages & settings', dbBytes, DB_MAX, 'notebooks, tables, lists, history')}
+    ${DRIVE_MODE
+      ? (a ? row('Your Google Drive', a.bytes, a.maxBytes, `${a.files} picture/PDF file${a.files === 1 ? '' : 's'} in the “Pagewise” folder`) : '<p class="layer-hint">Shows once it says “Saved to Google Drive”.</p>')
+      : `${a ? row('Pictures, PDFs & big files', a.bytes, a.maxBytes, `${a.files} of ${a.maxFiles} files`) : '<p class="layer-hint">Big files: shows once it says “Saved to your account”.</p>'}
+    ${row('Notes, pages & settings', dbBytes, DB_MAX, 'notebooks, tables, lists, history')}`}
     <p class="layer-hint">Free up space: delete pictures after you make the PDF, and delete PDFs you don't need anymore.</p>
-    <div class="modal-actions"><button class="btn-yellow" data-close>OK</button></div>`);
+    <div class="stor-move">${DRIVE_MODE
+      ? '<b>Moving from the old site?</b><span>Pick the backup file you downloaded there — everything goes into your Drive.</span><button class="btn-soft" id="storRestore">⬆ Restore from backup</button>'
+      : '<b>Moving your site?</b><span>Download one backup file with everything (notes, pictures, PDFs, files).</span><button class="btn-soft" id="storBackup">⬇ Download full backup</button>'}</div>
+    <div class="modal-actions"><button class="btn-yellow" data-close>OK</button></div>`, m => {
+      const b1 = m.querySelector('#storBackup'); if (b1) b1.addEventListener('click', () => { closeModal(); backupAll(); });
+      const b2 = m.querySelector('#storRestore'); if (b2) b2.addEventListener('click', () => { closeModal(); restorePick(); });
+    });
   updateStorMeter();
 }
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#storBtn')) openStorage(); });
-setTimeout(updateStorMeter, 4000); setInterval(updateStorMeter, 60000);
+setTimeout(updateStorMeter, DRIVE_MODE ? 15000 : 4000); setInterval(updateStorMeter, DRIVE_MODE ? 300000 : 60000);
+// ---------- Moving the site: one backup file out, restore it in ----------
+async function backupAll() {
+  try {
+    if (!store.db || !store.uid) { toast('Wait until it says “Saved to your account”'); return; }
+    if (!window.JSZip) await loadScript(JSZIP);
+    const base = 'data/users/' + store.uid, zip = new JSZip(), docs = {};
+    bkProgress(0.03, 'Collecting your notes…');
+    (await store.db.collection(base).get()).docs.forEach(d => { if (d.exists) docs[d.id] = d.data(); });
+    const subs = files.map(f => 'fl-' + f.id).concat(audios.map(x => 'au-' + x.id));
+    for (let k = 0; k < subs.length; k++) {
+      bkProgress(0.05 + 0.25 * k / Math.max(1, subs.length), 'Collecting your files…');
+      (await store.db.collection(`${base}/${subs[k]}/c`).get()).docs.forEach(d => { if (d.exists) docs[`${subs[k]}/c/${d.id}`] = d.data(); });
+    }
+    zip.file('docs.json', JSON.stringify(docs));
+    const meta = {}, assets = await bkAssets();
+    if (assets && assets.list) {
+      const list = (await assets.list()).assets || [];
+      for (let k = 0; k < list.length; k++) {
+        bkProgress(0.3 + 0.5 * k / Math.max(1, list.length), `Pictures & PDFs ${k + 1} of ${list.length}…`);
+        try { const r = await fetch('/_blob/' + list[k].id); if (r.ok) { zip.file('assets/' + list[k].id, await r.blob()); meta[list[k].id] = list[k].contentType; } } catch (e) {}
+      }
+    }
+    zip.file('assets.json', JSON.stringify(meta));
+    zip.file('about.txt', 'Pagewise full backup ' + new Date().toISOString() + '\nDocs: ' + Object.keys(docs).length + '  Pictures/PDFs: ' + Object.keys(meta).length);
+    const out = await zip.generateAsync({ type: 'blob' }, m => bkProgress(0.8 + 0.19 * m.percent / 100, 'Packing the backup…'));
+    bkProgress(1, 'Done');
+    await offerFile('pagewise-backup-' + new Date().toISOString().slice(0, 10) + '.zip', out);
+  } catch (e) { console.error(e); bkProgress(1, ''); toast('Backup failed: ' + (e.message || e)); }
+}
+function restorePick() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.zip,application/zip';
+  inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; if (f) restoreAll(f); });
+  inp.click();
+}
+async function restoreAll(file) {
+  try {
+    if (!DRIVE_MODE) return;
+    if (!window.JSZip) await loadScript(JSZIP);
+    bkProgress(0.02, 'Opening the backup…');
+    const zip = await JSZip.loadAsync(file);
+    if (!zip.file('docs.json')) throw new Error('This is not a Pagewise backup file');
+    const docs = JSON.parse(await zip.file('docs.json').async('string'));
+    const meta = zip.file('assets.json') ? JSON.parse(await zip.file('assets.json').async('string')) : {};
+    await DRV.start();
+    store.ready = false; clearTimeout(saveTimer);
+    const ids = Object.keys(meta);
+    for (let k = 0; k < ids.length; k++) {
+      bkProgress(0.05 + 0.6 * k / Math.max(1, ids.length), `Pictures & PDFs ${k + 1} of ${ids.length} → Drive…`);
+      const zf = zip.file('assets/' + ids[k]); if (!zf) continue;
+      const blob = new Blob([await zf.async('arraybuffer')], { type: meta[ids[k]] || 'application/octet-stream' });
+      try { await DRV.assets.delete(ids[k]); } catch (e) {}
+      await DRV.assets.upload(blob, { id: ids[k], type: blob.type });
+    }
+    const paths = Object.keys(docs);
+    const old = (await DRV.db.collection(DRV.BASE).get()).docs.map(d => d.id).filter(id => !(id in docs));
+    let n = 0;
+    await (async () => { let i = 0; await Promise.all([0, 1, 2, 3].map(async () => { while (i < paths.length) { const p = paths[i++]; await DRV.db.doc(DRV.BASE + '/' + p).set(docs[p]); n++; bkProgress(0.65 + 0.33 * n / paths.length, `Notes ${n} of ${paths.length} → Drive…`); } })); })();
+    for (const id of old) { try { await DRV.db.doc(DRV.BASE + '/' + id).delete(); } catch (e) {} }
+    bkProgress(1, 'Done');
+    try { localStorage.removeItem(LS_KEY); } catch (e) {}
+    toast('Everything is in your Drive — reloading…');
+    setTimeout(() => location.reload(), 1200);
+  } catch (e) { console.error(e); bkProgress(1, ''); toast('Restore failed: ' + (e.message || e)); store.ready = !!store.db; }
+}
 async function bkAssets() { try { return (window.claude && typeof window.claude.use === 'function') ? await window.claude.use('assets') : null; } catch (e) { return null; } }
 function bkProgress(x, t) {
   const box = document.getElementById('bkProgress'); if (!box) return;
