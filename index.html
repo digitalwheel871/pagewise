@@ -3814,7 +3814,7 @@ function renderInner() {
     <div id="settingsPanel"></div>
     </div>
     <div class="canvas-wrap">
-      <input type="text" class="title-input" id="titleInput" placeholder="Lesson title" value="${escapeHtml(p.title)}">
+      <input type="text" class="title-input" id="titleInput" placeholder="Lesson title" dir="auto" value="${escapeHtml(p.title)}"${nbRtl() ? ' style="text-align:right; direction:rtl;"' : ''}>
       <div class="canvas" id="canvas" style="background-color:${p.bgColor}; min-height:${maxBottom}px;">
         <div class="nb-lines"></div>
         ${p.elements.map(el => renderElement(el)).join('')}
@@ -6153,6 +6153,7 @@ function attachHandlers(p) {
       p.elements.push(el);
       selectedId = el.id;
       render();
+      if (el.type === 'text') setTimeout(() => { const t = document.querySelector(`[data-textedit="${el.id}"]`); if (t) { t.focus(); t.scrollIntoView({ block: 'nearest' }); } }, 60);   // ready to type straight away
     });
   });
 
