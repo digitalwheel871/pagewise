@@ -10330,7 +10330,7 @@ async function bkWrite(b, i) {
         if (ev.target.classList.contains('tx-x')) { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== L.id); sel = null; touch(); draw(); return; }
         if (ev.target.classList.contains('tx-cl')) { ev.preventDefault(); ev.stopPropagation(); clearPic(L, el); return; }
         if (ev.target.classList.contains('tx-crop-b')) { ev.preventDefault(); ev.stopPropagation(); cropPic(L, el); return; }
-        if (tool === 'move' && (ev.shiftKey || ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ev.stopPropagation(); if (sel && sel !== '__page') msel.add(sel); msel.has(L.id) ? msel.delete(L.id) : msel.add(L.id); sel = null; draw(); return; }
+        if (tool === 'move' && (ev.shiftKey || ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ev.stopPropagation(); const s0 = sel; sel = null; bandFrom(ev, () => { if (s0 && s0 !== '__page') msel.add(s0); msel.has(L.id) ? msel.delete(L.id) : msel.add(L.id); draw(); }, true); return; }
         drag(ev, ev.target.classList.contains('tx-h') ? 'size' : ev.target.classList.contains('tx-r') ? 'rot' : 'move');
       });
     };
@@ -10418,7 +10418,7 @@ async function bkWrite(b, i) {
         const editing = document.activeElement === el.querySelector('.tx-t');
         const grip = ev.target.classList.contains('tx-mv');
         if (editing && !grip && ev.target.closest('.tx-t')) return;   // while typing: normal text selection
-        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) { ev.preventDefault(); if (sel && sel !== '__page') msel.add(sel); msel.has(L.id) ? msel.delete(L.id) : msel.add(L.id); sel = null; draw(); return; }
+        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) { ev.preventDefault(); const s0 = sel; sel = null; bandFrom(ev, () => { if (s0 && s0 !== '__page') msel.add(s0); msel.has(L.id) ? msel.delete(L.id) : msel.add(L.id); draw(); }, true); return; }
         sel = L.id; draw();
         const sx = ev.clientX, sy = ev.clientY, ox = L.x, oy = L.y, W = st.clientWidth, H = st.clientHeight; let moved = false;
         if (!msel.has(L.id)) msel.clear();
@@ -10450,14 +10450,9 @@ async function bkWrite(b, i) {
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
       });
     };
-    const frac = e => { const r = st.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
-    // drawing arrows / pen, and choosing+moving shapes
-    st.addEventListener('pointerdown', e => {
-      if (tool === 'move' && e.target.closest('.tx-layer')) return;
-      if (tool === 'move') {
-        const g = e.target.closest && e.target.closest('[data-shape]');
-        if (!g) {   // press on an empty spot and drag: a box that chooses everything inside it
-          e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    // drag a box (from an empty spot, from the dark area round the page, or with Shift held) → everything it touches is chosen
+    const bandFrom = (e, onTap, keep) => {
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
           const r0 = st.getBoundingClientRect(), sx = e.clientX, sy = e.clientY; let band = null, rc = null;
           const mv = e2 => {
             if (!band && Math.hypot(e2.clientX - sx, e2.clientY - sy) < 6) return;
@@ -10468,7 +10463,7 @@ async function bkWrite(b, i) {
           };
           const up = () => {
             window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
-            if (!band) { msel.clear(); sel = blank ? '__page' : null; draw(); return; }
+            if (!band) { onTap && onTap(); return; }
             band.remove();
             const k = (st.clientWidth || 1) / NW, hit = new Set();
             layers.forEach(L => {
@@ -10477,13 +10472,19 @@ async function bkWrite(b, i) {
               else { const el2 = st.querySelector(`.tx-layer[data-id="${L.id}"]`); if (!el2) return; bx = { l: el2.offsetLeft, t: el2.offsetTop, r: el2.offsetLeft + el2.offsetWidth, b: el2.offsetTop + el2.offsetHeight }; }
               if (bx.l < rc.r && bx.r > rc.l && bx.t < rc.b && bx.b > rc.t) hit.add(L.id);
             });
-            sel = null; msel = hit; draw();
+            sel = null; msel = keep ? new Set([...msel, ...hit]) : hit; draw();
             if (hit.size) toast(`${hit.size} chosen — drag to move, Ctrl+C to copy, Delete to remove`);
           };
           window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
-          return;
-        }
-        if (e.shiftKey || e.ctrlKey || e.metaKey) { e.preventDefault(); const id = g.dataset.shape; if (sel && sel !== '__page') msel.add(sel); msel.has(id) ? msel.delete(id) : msel.add(id); sel = null; draw(); return; }
+    };
+    const frac = e => { const r = st.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+    // drawing arrows / pen, and choosing+moving shapes
+    st.addEventListener('pointerdown', e => {
+      if (tool === 'move' && e.target.closest('.tx-layer')) return;
+      if (tool === 'move') {
+        const g = e.target.closest && e.target.closest('[data-shape]');
+        if (!g) { e.preventDefault(); bandFrom(e, () => { msel.clear(); sel = blank ? '__page' : null; draw(); }); return; }
+        if (e.shiftKey || e.ctrlKey || e.metaKey) { e.preventDefault(); const id = g.dataset.shape; const s0 = sel; sel = null; bandFrom(e, () => { if (s0 && s0 !== '__page') msel.add(s0); msel.has(id) ? msel.delete(id) : msel.add(id); draw(); }, true); return; }
         e.preventDefault(); if (!msel.has(g.dataset.shape)) msel.clear(); sel = g.dataset.shape; const L = cur(); draw();
         const s0 = frac(e), p0 = JSON.parse(JSON.stringify(L.p)); let moved = false;
         const grp = grpStart(L);
@@ -10573,6 +10574,7 @@ async function bkWrite(b, i) {
       const t = e.target;
       // tap outside the page while drawing (Line, Arrow, Draw…) → back to normal (✋ Move)
       if (tool !== 'move' && t.isConnected && !(e.composedPath && e.composedPath().some(n => n.id === 'txStage')) && !t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, .tx-cropper, button, input, label, .modal-actions')) { tool = 'move'; sel = null; draw(); return; }
+      if (tool === 'move' && t.classList && t.classList.contains('tx-stage-wrap')) { e.preventDefault(); bandFrom(e, () => { sel = null; msel.clear(); draw(); }); return; }
       if (!sel && !msel.size) return;
       if (!t.isConnected || (e.composedPath && e.composedPath().some(n => n.id === 'txStage'))) return;   // (the page redraws what you tapped)
       if (t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, .tx-cropper, button, input, label, .modal-actions')) return;
