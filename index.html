@@ -10974,16 +10974,18 @@ ITEM_ACTIONS.bksaved = {
 };
 // ---------- Notes (a notebook without an index, kept in PDF Studio) ----------
 function noteWhereHtml(doc) {
-  const cur = doc ? (doc.to === 'pics' ? 'pics' : doc.folder || '') : (pdfFolders[0] ? pdfFolders[0].id : '__new');
+  const cur = doc ? (doc.to === 'pics' ? 'pics' : doc.folder || '') : '';
   return `<label for="noteWhere">Where to save it when it becomes a PDF</label>
     <select id="noteWhere" style="width:100%; padding:9px 10px; border-radius:8px; border:1px solid #d8d6cb; font:inherit;">
+      <option value=""${cur ? '' : ' selected'} disabled>— Choose —</option>
       <optgroup label="📄 PDF — in a folder">${pdfFolders.slice().sort((a, b) => a.name.localeCompare(b.name)).map(f => `<option value="${f.id}"${cur === f.id ? ' selected' : ''}>📁 ${escapeHtml(f.name)}</option>`).join('')}<option value="__new"${cur === '__new' ? ' selected' : ''}>+ New folder…</option></optgroup>
       <option value="pics"${cur === 'pics' ? ' selected' : ''}>🖼 Edit pictures (as pictures)</option>
     </select>
-    <input type="text" id="noteNewFolder" maxlength="60" placeholder="New folder name — e.g. العلوم" dir="auto" style="margin-top:8px;"${cur === '__new' ? '' : ' hidden'}>`;
+    <input type="text" id="noteNewFolder" maxlength="60" placeholder="New folder name" dir="auto" style="margin-top:8px;"${cur === '__new' ? '' : ' hidden'}>`;
 }
 function noteWhereRead(m) {
   const v = m.querySelector('#noteWhere').value;
+  if (!v) { const sl = m.querySelector('#noteWhere'); sl.style.borderColor = '#f09a8f'; sl.focus(); toast('Choose where to save it'); return null; }
   if (v === 'pics') return { to: 'pics' };
   if (v === '__new') {
     const nm = m.querySelector('#noteNewFolder').value.trim(); if (!nm) { m.querySelector('#noteNewFolder').focus(); return null; }
@@ -10996,7 +10998,7 @@ function noteWhereWire(m) { const sl = m.querySelector('#noteWhere'), inp = m.qu
 function promptNewNote() {
   openModal(`<h2>📝 New note</h2>
     <label for="noteName">Name</label>
-    <input type="text" id="noteName" maxlength="80" dir="auto" placeholder="e.g. العلوم – الفصل الأول">
+    <input type="text" id="noteName" maxlength="80" dir="auto">
     <div style="height:10px"></div>${noteWhereHtml(null)}
     <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="noteOk">Create</button></div>`, m => {
     const nm = m.querySelector('#noteName'); nm.focus(); noteWhereWire(m);
