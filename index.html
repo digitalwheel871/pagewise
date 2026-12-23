@@ -1105,6 +1105,7 @@
   .tx-stage img { display:block; max-width:min(1000px, 86vw); max-height:64vh; width:auto; height:auto; pointer-events:none; }
   .tx-layer { position:absolute; line-height:1.25; white-space:pre-wrap; cursor:move; padding:.15em .35em; border-radius:.25em; border:1.5px dashed transparent; min-width:1em; font-family:Inter, 'Segoe UI', Tahoma, sans-serif; }
   .tx-layer.sel { border-color:#7a9cff; }
+  .tx-band { position:absolute; border:1.5px dashed #ffd400; background:rgba(255,212,0,.12); pointer-events:none; z-index:6; }
   .tx-layer.msel { border-color:#ffd400; box-shadow:0 0 0 2px rgba(255,212,0,.35); }
   .tx-layer .tx-t { outline:none; cursor:text; display:inline-block; min-width:.5em; unicode-bidi:plaintext; text-align:start; }
   .tx-layer .tx-t:empty::before { content:attr(data-ph); opacity:.55; }
@@ -1113,6 +1114,8 @@
   .tx-svg path, .tx-svg polygon { pointer-events:none; } .tx-svg .hit { pointer-events:stroke; }
   .tx-stage.drawing, .tx-stage.drawing .tx-svg .hit, .tx-stage.drawing .tx-layer { cursor:crosshair; }
   .modal-sticky { display:none; }
+  #modal:has(#txStage) { user-select:none; -webkit-user-select:none; }
+  #modal:has(#txStage) .tx-t { user-select:text; -webkit-user-select:text; }
   .sw-row { display:inline-flex; gap:6px; flex-wrap:wrap; align-items:center; }
   .tx-bar .sw-plus { position:relative; display:inline-flex; align-items:center; justify-content:center; background:var(--bg-2, #2d3a35); border:2px dashed rgba(255,255,255,.4); color:#fff; font-weight:700; cursor:pointer; overflow:hidden; }
   .tx-bar .sw-plus input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; }
@@ -10327,6 +10330,7 @@ async function bkWrite(b, i) {
         if (ev.target.classList.contains('tx-x')) { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== L.id); sel = null; touch(); draw(); return; }
         if (ev.target.classList.contains('tx-cl')) { ev.preventDefault(); ev.stopPropagation(); clearPic(L, el); return; }
         if (ev.target.classList.contains('tx-crop-b')) { ev.preventDefault(); ev.stopPropagation(); cropPic(L, el); return; }
+        if (tool === 'move' && (ev.shiftKey || ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ev.stopPropagation(); if (sel && sel !== '__page') msel.add(sel); msel.has(L.id) ? msel.delete(L.id) : msel.add(L.id); sel = null; draw(); return; }
         drag(ev, ev.target.classList.contains('tx-h') ? 'size' : ev.target.classList.contains('tx-r') ? 'rot' : 'move');
       });
     };
@@ -10414,6 +10418,7 @@ async function bkWrite(b, i) {
         const editing = document.activeElement === el.querySelector('.tx-t');
         const grip = ev.target.classList.contains('tx-mv');
         if (editing && !grip && ev.target.closest('.tx-t')) return;   // while typing: normal text selection
+        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) { ev.preventDefault(); if (sel && sel !== '__page') msel.add(sel); msel.has(L.id) ? msel.delete(L.id) : msel.add(L.id); sel = null; draw(); return; }
         sel = L.id; draw();
         const sx = ev.clientX, sy = ev.clientY, ox = L.x, oy = L.y, W = st.clientWidth, H = st.clientHeight; let moved = false;
         if (!msel.has(L.id)) msel.clear();
@@ -10451,7 +10456,34 @@ async function bkWrite(b, i) {
       if (tool === 'move' && e.target.closest('.tx-layer')) return;
       if (tool === 'move') {
         const g = e.target.closest && e.target.closest('[data-shape]');
-        if (!g) { msel.clear(); sel = blank ? '__page' : null; document.activeElement && document.activeElement.blur && document.activeElement.blur(); draw(); return; }
+        if (!g) {   // press on an empty spot and drag: a box that chooses everything inside it
+          e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+          const r0 = st.getBoundingClientRect(), sx = e.clientX, sy = e.clientY; let band = null, rc = null;
+          const mv = e2 => {
+            if (!band && Math.hypot(e2.clientX - sx, e2.clientY - sy) < 6) return;
+            if (!band) { band = document.createElement('div'); band.className = 'tx-band'; st.appendChild(band); }
+            const r1 = st.getBoundingClientRect();
+            rc = { l: Math.min(sx, e2.clientX) - r1.left, t: Math.min(sy, e2.clientY) - r1.top, r: Math.max(sx, e2.clientX) - r1.left, b: Math.max(sy, e2.clientY) - r1.top };
+            Object.assign(band.style, { left: rc.l + 'px', top: rc.t + 'px', width: rc.r - rc.l + 'px', height: rc.b - rc.t + 'px' });
+          };
+          const up = () => {
+            window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+            if (!band) { msel.clear(); sel = blank ? '__page' : null; draw(); return; }
+            band.remove();
+            const k = (st.clientWidth || 1) / NW, hit = new Set();
+            layers.forEach(L => {
+              let bx;
+              if (L.type === 'arrow' || L.type === 'pen') { const gg = txGeom(L, NW, NH); const xs = gg.pts.map(q => q[0] * k), ys = gg.pts.map(q => q[1] * k); bx = { l: Math.min(...xs), t: Math.min(...ys), r: Math.max(...xs), b: Math.max(...ys) }; }
+              else { const el2 = st.querySelector(`.tx-layer[data-id="${L.id}"]`); if (!el2) return; bx = { l: el2.offsetLeft, t: el2.offsetTop, r: el2.offsetLeft + el2.offsetWidth, b: el2.offsetTop + el2.offsetHeight }; }
+              if (bx.l < rc.r && bx.r > rc.l && bx.t < rc.b && bx.b > rc.t) hit.add(L.id);
+            });
+            sel = null; msel = hit; draw();
+            if (hit.size) toast(`${hit.size} chosen — drag to move, Ctrl+C to copy, Delete to remove`);
+          };
+          window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+          return;
+        }
+        if (e.shiftKey || e.ctrlKey || e.metaKey) { e.preventDefault(); const id = g.dataset.shape; if (sel && sel !== '__page') msel.add(sel); msel.has(id) ? msel.delete(id) : msel.add(id); sel = null; draw(); return; }
         e.preventDefault(); if (!msel.has(g.dataset.shape)) msel.clear(); sel = g.dataset.shape; const L = cur(); draw();
         const s0 = frac(e), p0 = JSON.parse(JSON.stringify(L.p)); let moved = false;
         const grp = grpStart(L);
@@ -10606,7 +10638,8 @@ async function bkWrite(b, i) {
     const editingText = e => e.target.closest && e.target.closest('.tx-t');
     onKey( e => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !editingText(e)) {
-        e.preventDefault(); tool = 'move'; sel = null; msel = new Set(layers.map(l => l.id)); draw();
+        e.preventDefault(); try { getSelection().removeAllRanges(); } catch (err) {}
+        tool = 'move'; sel = null; msel = new Set(layers.map(l => l.id)); draw();
         toast(layers.length ? `All ${layers.length} chosen — Ctrl+C to copy, drag to move, Delete to remove` : 'The page is empty');
       }
     });
