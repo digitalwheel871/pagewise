@@ -10014,7 +10014,7 @@ async function bkWrite(b, i) {
     <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""><svg id="txSvg" class="tx-svg"></svg><div class="sh-box" id="txBox" hidden><span class="sh-r" title="Drag to turn">⟳</span><span class="sh-x" title="Delete">✕</span><span class="sh-s" title="Drag to make bigger or smaller"></span></div>${blank ? '<span class="pg-h pg-e" data-pgh="e" title="Drag to make the page wider or narrower"></span><span class="pg-h pg-s" data-pgh="s" title="Drag to make the page taller or shorter"></span><span class="pg-h pg-se" data-pgh="se" title="Drag to change the page size"></span><div class="pg-prev" hidden></div>' : ''}</div></div>
     ${blank ? '<div class="pg-bar tx-bar" id="pgBar" hidden><b>📄 Page</b><span class="sw-row" data-row="pgc"></span><span class="layer-hint">Drag the blue handles on the page edge to change its size</span></div>' : ''}</div>
     <p class="layer-hint" id="txHint" style="margin:8px 0 0;">Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize.</p>
-    <div class="modal-actions"><button class="btn-soft" id="txWipe" style="margin-right:auto;" title="Remove everything you added (you can still Undo)">🧹 Start over</button>${blank ? '<button class="btn-soft" id="txKill" style="color:#f0a49a;" title="Delete this whole page">🗑 Delete page</button>' : ''}<button class="btn-soft" id="txCancel">Cancel</button><button class="btn-yellow" id="txSave">Save</button></div>`, m => {
+    <div class="modal-actions"><button class="btn-soft" id="txWipe" style="margin-right:auto;" title="Remove everything you added (you can still Undo)">🧹 Start over</button>${blank ? '<button class="btn-soft" id="txKill" style="color:#f0a49a;" title="Delete this whole page">🗑 Delete page</button>' : ''}<button class="btn-soft" id="txCancel" title="Leave without keeping the changes">Cancel changes</button><button class="btn-soft" id="txClose" title="Keep your work and close">✓ Close</button><button class="btn-yellow" id="txSave" title="Keep your work (the window stays open)">Save</button></div>`, m => {
     document.getElementById('modal').classList.add('wide', 'big');
     const st = m.querySelector('#txStage'), img = m.querySelector('#txImg'), svg = m.querySelector('#txSvg'), hint = m.querySelector('#txHint');
     // the picture as it will be used: with “Clearer” on, the dark side bars are cut first, so you write on what will really show
@@ -10398,8 +10398,10 @@ async function bkWrite(b, i) {
       delete txDrafts[dkey]; txKeep(); closeModal(); window.__txDrop = null;
       (async () => { const assets = await bkAssets(); if (assets) for (const id of uploadedHere) { try { await assets.delete(id); } catch (e) {} } })();
     });
-    m.querySelector('#txSave').addEventListener('click', async () => {
-      const btn = m.querySelector('#txSave'); btn.disabled = true; btn.textContent = 'Saving…';
+    let savedState = JSON.stringify(layers) + JSON.stringify(blank) + clr;
+    const doSave = async closeAfter => {
+      if (closeAfter && JSON.stringify(layers) + JSON.stringify(blank) + clr === savedState && !txDrafts[dkey]) { closeModal(); window.__txDrop = null; return; }
+      const btn = m.querySelector(closeAfter ? '#txClose' : '#txSave'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Saving…';
       try {
         const assets = await bkAssets(); if (!assets) throw new Error('Not connected yet');
         layers = layers.filter(l => (l.type === 'arrow' || l.type === 'pen') ? true : String(l.t).trim());
@@ -10425,10 +10427,15 @@ async function bkWrite(b, i) {
         for (const id of new Set([...uploadedHere, ...oldPicIds])) if (!keep.has(id)) { try { await assets.delete(id); } catch (e) {} }
         window.__txDrop = null;
         delete txDrafts[dkey]; txKeep();
-        bkSyncImg(b); save(); closeModal(); bkRender(); toast('Saved ✓');
+        bkSyncImg(b); save(); bkRender(); toast('Saved ✓');
+        oldPicIds.clear(); layers.filter(l => l.type === 'image').forEach(l => oldPicIds.add(l.a)); uploadedHere.clear();
+        savedState = JSON.stringify(layers) + JSON.stringify(blank) + clr;
+        if (closeAfter) closeModal(); else { window.__txDrop = addPicFiles; btn.disabled = false; btn.textContent = label; draw(); }
         if ((blank || prev !== base) && prev !== pic.a) { try { await assets.delete(prev); } catch (e) {} }
-      } catch (e) { console.error(e); btn.disabled = false; btn.textContent = 'Save'; toastErr('Save', e); }
-    });
+      } catch (e) { console.error(e); btn.disabled = false; btn.textContent = label; toastErr('Save', e); }
+    };
+    m.querySelector('#txSave').addEventListener('click', () => doSave(false));
+    m.querySelector('#txClose').addEventListener('click', () => doSave(true));
     if (txDrafts[dkey]) toast('Your unsaved writing is back');
     if (!layers.length) setTimeout(() => m.querySelector('#txAdd').click(), 200);
   });
