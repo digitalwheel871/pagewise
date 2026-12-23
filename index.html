@@ -10435,6 +10435,7 @@ async function bkWrite(b, i) {
 }
 async function bkZoom(i) {
   const b = books.find(x => x.id === bkOpenId); if (!b) return;
+  if (b.kind === 'images' && b.imgs[i] && b.imgs[i].blank) { bkWrite(b, i); return; }   // a page you made: straight to editing
   const show = async () => {
     const box = document.querySelector('#bkZoomImg'); if (!box) return;
     box.innerHTML = '<div class="layer-hint" style="padding:40px; text-align:center;">Loading…</div>';
