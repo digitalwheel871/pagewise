@@ -1105,6 +1105,7 @@
   .tx-stage img { display:block; max-width:min(1000px, 86vw); max-height:64vh; width:auto; height:auto; pointer-events:none; }
   .tx-layer { position:absolute; line-height:1.25; white-space:pre-wrap; cursor:move; padding:.15em .35em; border-radius:.25em; border:1.5px dashed transparent; min-width:1em; font-family:Inter, 'Segoe UI', Tahoma, sans-serif; }
   .tx-layer.sel { border-color:#7a9cff; }
+  .tx-layer.msel { border-color:#ffd400; box-shadow:0 0 0 2px rgba(255,212,0,.35); }
   .tx-layer .tx-t { outline:none; cursor:text; display:inline-block; min-width:.5em; unicode-bidi:plaintext; text-align:start; }
   .tx-layer .tx-t:empty::before { content:attr(data-ph); opacity:.55; }
   .tx-svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
@@ -10031,6 +10032,7 @@ async function bkWrite(b, i) {
   let layers = JSON.parse(JSON.stringify(txDrafts[dkey] || pic.layers || []));
   let sel = null, color = '#ffffff', bg = '#000000', style = 'box', bold = true, tool = 'move', NW = 1000, NH = 1000;
   let blank = pic.blank ? { ...pic.blank } : null;
+  let msel = new Set();   // Ctrl+A: everything chosen together
   const uploadedHere = new Set(), oldPicIds = new Set((pic.layers || []).filter(l => l.type === 'image').map(l => l.a));
   let lastState = JSON.stringify(layers); const hist = [];
   const touch = () => { const now = JSON.stringify(layers); if (now !== lastState) { hist.push(lastState); if (hist.length > 80) hist.shift(); lastState = now; } txDrafts[dkey] = layers; txKeep(); };
@@ -10075,6 +10077,8 @@ async function bkWrite(b, i) {
     <p class="layer-hint" id="txHint" style="margin:8px 0 0;">Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize.</p>
     <div class="modal-actions"><button class="btn-soft" id="txWipe" style="margin-right:auto;" title="Remove everything you added (you can still Undo)">🧹 Start over</button>${blank ? '<button class="btn-soft" id="txKill" style="color:#f0a49a;" title="Delete this whole page">🗑 Delete page</button>' : ''}<button class="btn-soft" id="txCancel" title="Leave without keeping the changes">Cancel changes</button><button class="btn-soft" id="txClose" title="Keep your work and close">✓ Close</button><button class="btn-yellow" id="txSave" title="Keep your work (the window stays open)">Save</button></div>`, m => {
     document.getElementById('modal').classList.add('wide', 'big');
+    // keyboard shortcuts work wherever the focus is, while this window is open
+    const onKey = fn => { const h = e => { if (!document.contains(m.querySelector('#txStage'))) { document.removeEventListener('keydown', h); return; } fn(e); }; document.addEventListener('keydown', h); };
     const st = m.querySelector('#txStage'), img = m.querySelector('#txImg'), svg = m.querySelector('#txSvg'), hint = m.querySelector('#txHint');
     // the picture as it will be used: with “Clearer” on, the dark side bars are cut first, so you write on what will really show
     let clr = !!pic.enh && !blank, pxScale = 0;
@@ -10156,7 +10160,7 @@ async function bkWrite(b, i) {
       el.querySelector('.tx-t').style.textAlign = L.align || 'start';
       el.style.transform = L.rot ? `rotate(${L.rot}deg)` : '';
       el.style.textShadow = L.style === 'outline' ? [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0]].map(([a, c]) => `${a * 0.06}em ${c * 0.06}em 0 ${L.bg}`).join(',') : 'none';
-      el.classList.toggle('sel', L.id === sel);
+      el.classList.toggle('sel', L.id === sel); el.classList.toggle('msel', msel.has(L.id));
     };
     const drawSvg = () => {
       svg.setAttribute('viewBox', `0 0 ${NW} ${NH}`);
@@ -10164,7 +10168,7 @@ async function bkWrite(b, i) {
         const g = txGeom(L, NW, NH); if (g.pts.length < 2) return '';
         const d = g.pts.map((p, k) => (k ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
         const h = g.head ? `<polygon points="${g.head.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="${L.color}"/>` : '';
-        const selx = L.id === sel ? `<path d="${d}" fill="none" stroke="#7a9cff" stroke-width="${Math.max(6, g.sw * 4)}" stroke-linecap="round" stroke-linejoin="round" opacity=".35"/>` : '';
+        const selx = (L.id === sel || msel.has(L.id)) ? `<path d="${d}" fill="none" stroke="#7a9cff" stroke-width="${Math.max(6, g.sw * 4)}" stroke-linecap="round" stroke-linejoin="round" opacity=".35"/>` : '';
         return `<g data-shape="${L.id}">${selx}<path d="${d}" fill="none" stroke="${L.color}" stroke-width="${g.sw}" stroke-linecap="round" stroke-linejoin="round"/>${h}<path class="hit" d="${d}" fill="none" stroke="transparent" stroke-width="${Math.max(g.sw * 4, NW * 0.02)}"/></g>`;
       }).join('');
     };
@@ -10262,10 +10266,13 @@ async function bkWrite(b, i) {
         const W = st.clientWidth || 1, H = st.clientHeight || 1;
         el.style.left = L.x * W + 'px'; el.style.top = L.y * H + 'px'; el.style.width = L.w * W + 'px'; el.style.height = L.w * W * L.ar + 'px';
         el.style.transform = L.rot ? `rotate(${L.rot}deg)` : '';
-        el.classList.toggle('sel', L.id === sel);
+        el.classList.toggle('sel', L.id === sel); el.classList.toggle('msel', msel.has(L.id));
       });
       drawSvg(); paintBar(); shapeBox();
     };
+    // moving several chosen things together
+    const grpStart = L => (msel.size > 1 && msel.has(L.id)) ? layers.filter(R => R !== L && msel.has(R.id)).map(R => ({ R, o: JSON.parse(JSON.stringify(R)) })) : [];
+    const grpMove = (g, fx, fy) => g.forEach(({ R, o }) => { if (R.type === 'arrow' || R.type === 'pen') R.p = o.p.map(([x, y]) => [x + fx, y + fy]); else { R.x = o.x + fx; R.y = o.y + fy; } });
     // remember which picture a piece of writing / arrow was put on (so it moves with that picture only)
     const attach = R => {
       if (!R || R.type === 'image') return;
@@ -10278,8 +10285,9 @@ async function bkWrite(b, i) {
     const bindPic = (el, L) => {
       const drag = (ev, kind) => {
         if (tool !== 'move') return;
-        ev.preventDefault(); ev.stopPropagation(); sel = L.id; draw();
+        ev.preventDefault(); ev.stopPropagation(); if (!msel.has(L.id)) msel.clear(); sel = L.id; draw();
         const W = st.clientWidth, H = st.clientHeight, sx = ev.clientX, sy = ev.clientY, o = { x: L.x, y: L.y, w: L.w, rot: L.rot || 0 };
+        const grp = kind === 'move' ? grpStart(L) : [];
         const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, a0 = Math.atan2(sy - cy, sx - cx), d0 = Math.hypot(sx - cx, sy - cy) || 1;
         let moved = false;
         // writing, arrows and lines sitting ON this picture go with it (move and grow together)
@@ -10302,7 +10310,7 @@ async function bkWrite(b, i) {
         });
         const mv = e2 => {
           moved = true;
-          if (kind === 'move') { L.x = o.x + (e2.clientX - sx) / W; L.y = o.y + (e2.clientY - sy) / H; carry(e2.clientX - sx, e2.clientY - sy, 1); }
+          if (kind === 'move') { L.x = o.x + (e2.clientX - sx) / W; L.y = o.y + (e2.clientY - sy) / H; if (grp.length) grpMove(grp, L.x - o.x, L.y - o.y); else carry(e2.clientX - sx, e2.clientY - sy, 1); }
           else if (kind === 'size') {   // grows from its top-left corner: down and to the side, like a notebook
             const rr = st.getBoundingClientRect(), ax = rr.left + o.x * W, ay = rr.top + o.y * H;
             const f = Math.max(0.05, Math.hypot(e2.clientX - ax, e2.clientY - ay) / (Math.hypot(sx - ax, sy - ay) || 1));
@@ -10408,12 +10416,15 @@ async function bkWrite(b, i) {
         if (editing && !grip && ev.target.closest('.tx-t')) return;   // while typing: normal text selection
         sel = L.id; draw();
         const sx = ev.clientX, sy = ev.clientY, ox = L.x, oy = L.y, W = st.clientWidth, H = st.clientHeight; let moved = false;
+        if (!msel.has(L.id)) msel.clear();
+        const grp = grpStart(L);
         const mv = e2 => {
           const dx = e2.clientX - sx, dy = e2.clientY - sy;
           if (!moved && Math.hypot(dx, dy) < 4) return;
           if (!moved) { moved = true; document.activeElement && document.activeElement.blur && document.activeElement.blur(); }
           e2.preventDefault();
           L.x = Math.min(0.98, Math.max(-0.3, ox + dx / W)); L.y = Math.min(0.98, Math.max(-0.05, oy + dy / H)); styleEl(el, L);
+          if (grp.length) { grpMove(grp, L.x - ox, L.y - oy); draw(); }
         };
         const up = e3 => {
           window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
@@ -10440,10 +10451,11 @@ async function bkWrite(b, i) {
       if (tool === 'move' && e.target.closest('.tx-layer')) return;
       if (tool === 'move') {
         const g = e.target.closest && e.target.closest('[data-shape]');
-        if (!g) { sel = blank ? '__page' : null; document.activeElement && document.activeElement.blur && document.activeElement.blur(); draw(); return; }
-        e.preventDefault(); sel = g.dataset.shape; const L = cur(); draw();
+        if (!g) { msel.clear(); sel = blank ? '__page' : null; document.activeElement && document.activeElement.blur && document.activeElement.blur(); draw(); return; }
+        e.preventDefault(); if (!msel.has(g.dataset.shape)) msel.clear(); sel = g.dataset.shape; const L = cur(); draw();
         const s0 = frac(e), p0 = JSON.parse(JSON.stringify(L.p)); let moved = false;
-        const mv = e2 => { const f = frac(e2), dx = f[0] - s0[0], dy = f[1] - s0[1]; if (Math.abs(dx) + Math.abs(dy) > 0.002) moved = true; L.p = p0.map(([x, y]) => [x + dx, y + dy]); drawSvg(); };
+        const grp = grpStart(L);
+        const mv = e2 => { const f = frac(e2), dx = f[0] - s0[0], dy = f[1] - s0[1]; if (Math.abs(dx) + Math.abs(dy) > 0.002) moved = true; L.p = p0.map(([x, y]) => [x + dx, y + dy]); if (grp.length) { grpMove(grp, dx, dy); draw(); } else drawSvg(); };
         const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) { attach(L); touch(); } };
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
         return;
@@ -10529,10 +10541,10 @@ async function bkWrite(b, i) {
       const t = e.target;
       // tap outside the page while drawing (Line, Arrow, Draw…) → back to normal (✋ Move)
       if (tool !== 'move' && t.isConnected && !(e.composedPath && e.composedPath().some(n => n.id === 'txStage')) && !t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, .tx-cropper, button, input, label, .modal-actions')) { tool = 'move'; sel = null; draw(); return; }
-      if (!sel) return;
+      if (!sel && !msel.size) return;
       if (!t.isConnected || (e.composedPath && e.composedPath().some(n => n.id === 'txStage'))) return;   // (the page redraws what you tapped)
       if (t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, .tx-cropper, button, input, label, .modal-actions')) return;
-      sel = null; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); draw();
+      sel = null; msel.clear(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); draw();
     });
     // the page grows by itself when your writing or pictures reach the bottom
     let fitT = null;
@@ -10582,7 +10594,7 @@ async function bkWrite(b, i) {
       txDrafts[dkey] = layers; txKeep(); draw();
     };
     m.querySelector('#txUndo').addEventListener('click', undo);
-    m.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); undo(); } });
+    onKey( e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); undo(); } });
     const dupSel = () => {
       const L = cur(); if (!L) { toast('Choose something first (tap it)'); return; }
       const D = JSON.parse(JSON.stringify(L)); D.id = (L.type === 'image' ? 'i' : L.type === 'arrow' || L.type === 'pen' ? 's' : 't') + Date.now() + Math.random().toString(36).slice(2, 5);
@@ -10591,11 +10603,54 @@ async function bkWrite(b, i) {
       layers.push(D); sel = D.id; touch(); draw(); toast('Duplicated ✓');
     };
     m.querySelector('#txDup').addEventListener('click', dupSel);
-    m.addEventListener('keydown', e => { if (e.key === 'Escape' && tool !== 'move') { e.preventDefault(); tool = 'move'; sel = null; draw(); } });
-    m.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); dupSel(); } });
-    const delSel = () => { if (!sel) return; layers = layers.filter(l => l.id !== sel); sel = null; touch(); draw(); };
+    const editingText = e => e.target.closest && e.target.closest('.tx-t');
+    onKey( e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !editingText(e)) {
+        e.preventDefault(); tool = 'move'; sel = null; msel = new Set(layers.map(l => l.id)); draw();
+        toast(layers.length ? `All ${layers.length} chosen — Ctrl+C to copy, drag to move, Delete to remove` : 'The page is empty');
+      }
+    });
+    // Ctrl+C / Ctrl+V: copy things to another page (pictures too)
+    const onCopy = e => {
+      if (!document.contains(st) || editingText(e)) return;
+      const ids = msel.size ? msel : (sel && sel !== '__page' ? new Set([sel]) : null); if (!ids || !ids.size) return;
+      const items = layers.filter(l => ids.has(l.id)).map(l => JSON.parse(JSON.stringify(l)));
+      // keep sizes in page pixels so they paste the same size on any page
+      const clip = { NW, NH, items, t: Date.now() };
+      try { localStorage.setItem('pw-txclip', JSON.stringify(clip)); } catch (err) {}
+      window.__txClip = clip;
+      e.preventDefault(); if (e.clipboardData) e.clipboardData.setData('text/plain', 'PAGEWISE-ITEMS');
+      toast(`Copied ${items.length} — open a page and press Ctrl+V`);
+    };
+    document.addEventListener('copy', onCopy);
+    window.__txPasteItems = async () => {
+      let clip = window.__txClip; if (!clip) { try { clip = JSON.parse(localStorage.getItem('pw-txclip') || 'null'); } catch (err) {} }
+      if (!clip || !clip.items || !clip.items.length) return false;
+      const assets = await bkAssets();
+      const same = clip.NW === NW && clip.NH === NH && clip.items.some(c => layers.some(l => l.id === c.id));
+      const off = same ? 0.03 : 0, kx = clip.NW / NW, ky = clip.NH / NH, nidx = new Set();
+      toast('Pasting…');
+      for (const c of clip.items) {
+        const D = JSON.parse(JSON.stringify(c)); D.id = (D.type === 'image' ? 'i' : D.type === 'arrow' || D.type === 'pen' ? 's' : 't') + Date.now() + Math.random().toString(36).slice(2, 6); delete D.on;
+        if (D.type === 'arrow' || D.type === 'pen') { D.p = D.p.map(([x, y]) => [x * kx + off, y * ky + off]); if (D.w) D.w *= kx; }
+        else { D.x = D.x * kx + off; D.y = D.y * ky + off; if (D.fs) D.fs *= kx; if (D.type === 'image') D.w *= kx; }
+        if (D.type === 'image' && assets) {   // its own copy of the picture
+          try { const bl = await (await fetch(bkUrl(D.a))).blob(); const up = await assets.upload(bl, upName(`${b.name} - part ${Date.now()}.${/png/.test(bl.type) ? 'png' : 'jpg'}`)); bkUrlCache[up.id] = up.url; uploadedHere.add(up.id); D.a = up.id; } catch (err) { continue; }
+        }
+        layers.push(D); nidx.add(D.id);
+      }
+      sel = null; msel = nidx; tool = 'move'; touch(); draw(); if (blank) ensureFits();
+      toast(`Pasted ${nidx.size} ✓ — drag to place them`);
+      return true;
+    };
+    onKey( e => { if (e.key === 'Escape' && tool !== 'move') { e.preventDefault(); tool = 'move'; sel = null; draw(); } });
+    onKey( e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); dupSel(); } });
+    const delSel = () => {
+      if (msel.size) { layers = layers.filter(l => !msel.has(l.id)); msel.clear(); sel = null; touch(); draw(); toast('Deleted'); return; }
+      if (!sel) return; layers = layers.filter(l => l.id !== sel); sel = null; touch(); draw();
+    };
     m.querySelector('#txDel').addEventListener('click', delSel);
-    m.addEventListener('keydown', e => { if ((e.key === 'Delete' || e.key === 'Backspace') && sel && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); delSel(); } });
+    onKey( e => { if ((e.key === 'Delete' || e.key === 'Backspace') && sel && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); delSel(); } });
     m.querySelector('#txWipe').addEventListener('click', () => {
       if (!layers.length) { toast('Nothing to remove'); return; }
       if (!confirm('Remove everything you added on this ' + (blank ? 'page' : 'picture') + '? (You can press Undo to bring it back)')) return;
@@ -10615,7 +10670,7 @@ async function bkWrite(b, i) {
     m.querySelector('#txCancel').addEventListener('click', () => {
       const changed = JSON.stringify(layers) !== JSON.stringify(pic.layers || []);
       if (changed && !confirm('Leave without saving? Your writing on this picture will be lost.')) return;
-      delete txDrafts[dkey]; txKeep(); closeModal(); window.__txDrop = null;
+      delete txDrafts[dkey]; txKeep(); closeModal(); window.__txDrop = null; document.removeEventListener('copy', onCopy);
       (async () => { const assets = await bkAssets(); if (assets) for (const id of uploadedHere) { try { await assets.delete(id); } catch (e) {} } })();
     });
     let savedState = JSON.stringify(layers) + JSON.stringify(blank) + clr;
@@ -10650,7 +10705,7 @@ async function bkWrite(b, i) {
         bkSyncImg(b); save(); bkRender(); toast('Saved ✓');
         oldPicIds.clear(); layers.filter(l => l.type === 'image').forEach(l => oldPicIds.add(l.a)); uploadedHere.clear();
         savedState = JSON.stringify(layers) + JSON.stringify(blank) + clr;
-        if (closeAfter) closeModal(); else { window.__txDrop = addPicFiles; btn.disabled = false; btn.textContent = label; draw(); }
+        if (closeAfter) { closeModal(); document.removeEventListener('copy', onCopy); } else { window.__txDrop = addPicFiles; btn.disabled = false; btn.textContent = label; draw(); }
         if ((blank || prev !== base) && prev !== pic.a) { try { await assets.delete(prev); } catch (e) {} }
       } catch (e) { console.error(e); btn.disabled = false; btn.textContent = label; toastErr('Save', e); }
     };
@@ -11117,7 +11172,9 @@ window.addEventListener('paste', e => {
   if (window.__txDrop && document.querySelector('#modalBack.open #txStage')) {
     const t0 = e.target; if (t0 && t0.closest && t0.closest('[contenteditable="true"]')) return;
     const fl = [...((e.clipboardData && e.clipboardData.items) || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
-    if (fl.length) { e.preventDefault(); e.stopImmediatePropagation(); window.__txDrop(fl); }
+    if (fl.length) { e.preventDefault(); e.stopImmediatePropagation(); window.__txDrop(fl); return; }
+    const txt = e.clipboardData && e.clipboardData.getData('text/plain');
+    if (txt === 'PAGEWISE-ITEMS' && window.__txPasteItems) { e.preventDefault(); e.stopImmediatePropagation(); window.__txPasteItems(); }
     return;
   }
   const b = bkOpenId && books.find(x => x.id === bkOpenId);
