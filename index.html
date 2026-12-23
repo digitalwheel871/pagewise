@@ -9986,7 +9986,7 @@ async function bkWrite(b, i) {
     </div>
     <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""><svg id="txSvg" class="tx-svg"></svg><div class="sh-box" id="txBox" hidden><span class="sh-r" title="Drag to turn">⟳</span><span class="sh-x" title="Delete">✕</span><span class="sh-s" title="Drag to make bigger or smaller"></span></div></div></div>
     <p class="layer-hint" id="txHint" style="margin:8px 0 0;">Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize.</p>
-    <div class="modal-actions"><button class="btn-soft" id="txCancel">Cancel</button><button class="btn-yellow" id="txSave">Save</button></div>`, m => {
+    <div class="modal-actions"><button class="btn-soft" id="txWipe" style="margin-right:auto;" title="Remove everything you added (you can still Undo)">🧹 Start over</button>${blank ? '<button class="btn-soft" id="txKill" style="color:#f0a49a;" title="Delete this whole page">🗑 Delete page</button>' : ''}<button class="btn-soft" id="txCancel">Cancel</button><button class="btn-yellow" id="txSave">Save</button></div>`, m => {
     document.getElementById('modal').classList.add('wide', 'big');
     const st = m.querySelector('#txStage'), img = m.querySelector('#txImg'), svg = m.querySelector('#txSvg'), hint = m.querySelector('#txHint');
     // the picture as it will be used: with “Clearer” on, the dark side bars are cut first, so you write on what will really show
@@ -10267,6 +10267,22 @@ async function bkWrite(b, i) {
     const delSel = () => { if (!sel) return; layers = layers.filter(l => l.id !== sel); sel = null; touch(); draw(); };
     m.querySelector('#txDel').addEventListener('click', delSel);
     m.addEventListener('keydown', e => { if ((e.key === 'Delete' || e.key === 'Backspace') && sel && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); delSel(); } });
+    m.querySelector('#txWipe').addEventListener('click', () => {
+      if (!layers.length) { toast('Nothing to remove'); return; }
+      if (!confirm('Remove everything you added on this ' + (blank ? 'page' : 'picture') + '? (You can press Undo to bring it back)')) return;
+      layers = []; sel = null; st.querySelectorAll('.tx-layer').forEach(e => e.remove()); touch(); draw(); toast('Cleared — start again');
+    });
+    const kill = m.querySelector('#txKill');
+    if (kill) kill.addEventListener('click', async () => {
+      if (!confirm('Delete this whole page? This cannot be undone.')) return;
+      const k = b.imgs.indexOf(pic); if (k < 0) { closeModal(); return; }
+      b.imgs.splice(k, 1);
+      bkSel = new Set([...bkSel].filter(x => x !== k).map(x => x > k ? x - 1 : x));
+      delete txDrafts[dkey]; txKeep(); window.__txDrop = null;
+      bkSyncImg(b); save(); closeModal(); bkRender(); toast('Page deleted');
+      const assets = await bkAssets();
+      if (assets) for (const id of new Set([pic.a, pic.orig, ...uploadedHere, ...oldPicIds].filter(Boolean))) { try { await assets.delete(id); } catch (e) {} }
+    });
     m.querySelector('#txCancel').addEventListener('click', () => {
       const changed = JSON.stringify(layers) !== JSON.stringify(pic.layers || []);
       if (changed && !confirm('Leave without saving? Your writing on this picture will be lost.')) return;
