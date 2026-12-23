@@ -777,6 +777,7 @@
   .modal {
     background: var(--bg-2); border: 1px solid var(--line); border-radius: 16px;
     width: min(440px, 100%); padding: 22px 22px 18px; color: var(--text);
+    max-height: calc(100vh - 40px); overflow-y: auto; position: relative;
     box-shadow: 0 20px 50px rgba(0,0,0,0.4);
   }
   .modal h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
@@ -1095,8 +1096,8 @@
   .tx-bar .sw.on { outline:2px solid #fff; outline-offset:2px; }
   .tx-bar .sep { width:1px; height:24px; background:var(--line); margin:0 4px; }
   .tx-bar button.on { background:#7a5cf0; color:#fff; }
-  .tx-stage-wrap { background:#111; border-radius:10px; padding:10px; display:flex; justify-content:center; overflow:auto; max-height:68vh; }
-  .tx-stage { position:relative; display:inline-block; line-height:0; user-select:none; touch-action:none; }
+  .tx-stage-wrap { background:#111; border-radius:10px; padding:14px; display:flex; justify-content:center; align-items:flex-start; overflow:auto; max-height:68vh; }
+  .tx-stage { position:relative; display:inline-block; line-height:0; user-select:none; touch-action:none; flex:none; align-self:flex-start; }
   .tx-stage img { display:block; max-width:min(1000px, 86vw); max-height:64vh; width:auto; height:auto; pointer-events:none; }
   .tx-layer { position:absolute; line-height:1.25; white-space:pre-wrap; cursor:move; padding:.15em .35em; border-radius:.25em; border:1.5px dashed transparent; min-width:1em; font-family:Inter, 'Segoe UI', Tahoma, sans-serif; }
   .tx-layer.sel { border-color:#7a9cff; }
@@ -2214,6 +2215,8 @@ function openModal(html, onReady) {
 function closeModal() { document.getElementById('modalBack').classList.remove('open'); }
 // clicking outside closes a window — but only a real click outside (not a drag that ended there), and never the picture editor
 let modalDownOut = false;
+// the mouse wheel anywhere around a tall window scrolls the window
+document.getElementById('modalBack').addEventListener('wheel', e => { if (e.target.id === 'modalBack') { document.getElementById('modal').scrollTop += e.deltaY; } }, { passive: true });
 document.getElementById('modalBack').addEventListener('pointerdown', e => { modalDownOut = e.target.id === 'modalBack'; });
 document.getElementById('modalBack').addEventListener('click', e => { if (e.target.id === 'modalBack' && modalDownOut && !document.querySelector('#modal .modal-sticky')) closeModal(); modalDownOut = false; });
 
@@ -10015,12 +10018,13 @@ async function bkWrite(b, i) {
     document.getElementById('modal').classList.add('wide', 'big');
     const st = m.querySelector('#txStage'), img = m.querySelector('#txImg'), svg = m.querySelector('#txSvg'), hint = m.querySelector('#txHint');
     // the picture as it will be used: with “Clearer” on, the dark side bars are cut first, so you write on what will really show
-    let clr = !!pic.enh && !blank;
+    let clr = !!pic.enh && !blank, pxScale = 0;
     if (blank) m.querySelector('#txClear').hidden = true;
     const rawCanvas = blank ? null : (async () => { const im = await bkImgEl(bkUrl(base)); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0); return c; })();
     let baseCanvas;
     const makeBase = () => {
       baseCanvas = blank ? Promise.resolve(bkBlankCanvas(blank)) : rawCanvas.then(c => clr ? bkEnhance(c) : (b.clear !== false ? bkTrimDark(c) : c));
+      if (blank) { if (!pxScale) pxScale = Math.min(Math.min(1000, window.innerWidth * 0.82) / blank.W, window.innerHeight * 0.6 / blank.H); img.style.maxWidth = 'none'; img.style.maxHeight = 'none'; img.style.width = Math.round(blank.W * pxScale) + 'px'; }
       baseCanvas.then(c => { img.src = c.toDataURL('image/png'); }).catch(() => { img.src = bkUrl(base); });
       const bt = m.querySelector('#txClear'); bt.classList.toggle('on', clr); bt.textContent = clr ? '✨ Clearer: on' : '✨ Clearer';
     };
@@ -10145,7 +10149,7 @@ async function bkWrite(b, i) {
           el.innerHTML = '<span class="tx-t" contenteditable="true" spellcheck="false" dir="auto" data-ph="Write here"></span><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-mv" title="Drag to move">✥</span><span class="tx-x" title="Delete this text">✕</span><span class="tx-r" title="Drag to turn">⟳</span>';
           el.querySelector('.tx-t').textContent = L.t; st.appendChild(el);
           let tt = null;
-          el.querySelector('.tx-t').addEventListener('input', ev => { L.t = ev.target.innerText.replace(/\n$/, ''); if (!L.t) ev.target.innerHTML = ''; txDrafts[dkey] = layers; txKeep(); clearTimeout(tt); tt = setTimeout(touch, 700); });
+          el.querySelector('.tx-t').addEventListener('input', ev => { L.t = ev.target.innerText.replace(/\n$/, ''); if (!L.t) ev.target.innerHTML = ''; txDrafts[dkey] = layers; txKeep(); clearTimeout(tt); tt = setTimeout(touch, 700); ensureFits(); });
           bindLayer(el, L);
         }
         styleEl(el, L);
@@ -10179,7 +10183,7 @@ async function bkWrite(b, i) {
           else { let d = o.rot + (Math.atan2(e2.clientY - cy, e2.clientX - cx) - a0) * 180 / Math.PI; d = ((d % 360) + 540) % 360 - 180; if (Math.abs(d) < 4) d = 0; L.rot = Math.round(d); }
           draw();
         };
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) touch(); };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) { touch(); ensureFits(); } };
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
       };
       el.addEventListener('pointerdown', ev => {
@@ -10233,7 +10237,7 @@ async function bkWrite(b, i) {
         };
         const up = e3 => {
           window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
-          if (moved) { touch(); return; }
+          if (moved) { touch(); ensureFits(); return; }
           if (grip) return;
           // a tap: start typing where you tapped
           const t = el.querySelector('.tx-t'); t.focus();
@@ -10246,7 +10250,7 @@ async function bkWrite(b, i) {
         ev.preventDefault(); ev.stopPropagation(); sel = L.id; draw();
         const sx = ev.clientX, sy = ev.clientY, of = L.fs, h0 = el.offsetHeight || 1;
         const mv = e2 => { const d = ((e2.clientX - sx) + (e2.clientY - sy)) / 2; L.fs = Math.min(0.5, Math.max(0.01, of * (1 + d / h0))); styleEl(el, L); };
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); touch(); };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); touch(); ensureFits(); };
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
       });
     };
@@ -10329,6 +10333,20 @@ async function bkWrite(b, i) {
       if (t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, button, input, label, .modal-actions')) return;
       sel = null; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); draw();
     });
+    // the page grows by itself when your writing or pictures reach the bottom
+    let fitT = null;
+    const ensureFits = () => {
+      if (!blank) return;
+      clearTimeout(fitT);
+      fitT = setTimeout(() => {
+        const H = st.clientHeight; if (!H) return;
+        let bottom = 0; st.querySelectorAll('.tx-layer').forEach(e => { bottom = Math.max(bottom, e.offsetTop + e.offsetHeight); });
+        if (bottom > H - 6) {
+          resizePage(blank.W, blank.H * (bottom + 40) / H);
+          const f = document.activeElement; setTimeout(() => { if (f && f.scrollIntoView) f.scrollIntoView({ block: 'nearest' }); }, 120);
+        }
+      }, 250);
+    };
     const withSel = f => { const L = cur(); if (L) { f(L); touch(); draw(); } };
     img.addEventListener('load', () => { NW = img.naturalWidth || 1000; NH = img.naturalHeight || 1000; draw(); });
     fillRows();
