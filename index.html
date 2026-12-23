@@ -10777,9 +10777,10 @@ async function bkWrite(b, i) {
       if (!one) { try { navigator.clipboard.writeText('PAGEWISE-ITEMS'); } catch (err) {} toast('Copied ✓ — open your page and press Ctrl+V'); return; }
       // a picture: copy the real picture too, so it can be pasted in a note, WhatsApp, Word…
       const png = (async () => { const im = await bkImgEl(bkUrl(one.a)); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0); return await new Promise(r => c.toBlob(r, 'image/png')); })();
-      navigator.clipboard.write([new ClipboardItem({ 'image/png': png, 'text/plain': new Blob(['PAGEWISE-ITEMS'], { type: 'text/plain' }) })])
-        .then(() => toast('Picture copied ✓ — press Ctrl+V in your note or on any page'))
-        .catch(() => { try { navigator.clipboard.writeText('PAGEWISE-ITEMS'); } catch (err) {} toast('Copied ✓ — open your page and press Ctrl+V'); });
+      // only the picture (WhatsApp and others paste the words instead when both are there)
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+        .then(() => toast('Picture copied ✓ — press Ctrl+V in your note, WhatsApp or any page'))
+        .catch(() => toast("Couldn't copy the picture — try again"));
     };
     const onCopy = e => {
       if (!document.contains(st)) return;
