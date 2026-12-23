@@ -1105,6 +1105,14 @@
   .tx-svg path, .tx-svg polygon { pointer-events:none; } .tx-svg .hit { pointer-events:stroke; }
   .tx-stage.drawing, .tx-stage.drawing .tx-svg .hit { cursor:crosshair; }
   .modal-sticky { display:none; }
+  .tx-layer .tx-r { position:absolute; left:50%; top:-34px; transform:translateX(-50%); width:24px; height:24px; border-radius:50%; display:none; align-items:center; justify-content:center; font:700 14px/1 Inter, sans-serif; color:#fff; background:#22a06b; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:grab; text-shadow:none; }
+  .tx-layer.sel .tx-r { display:flex; }
+  .sh-box { position:absolute; border:1.5px dashed #7a9cff; border-radius:6px; cursor:move; line-height:1; }
+  .sh-box[hidden] { display:none; }
+  .sh-box span { position:absolute; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font:700 13px/1 Inter, sans-serif; color:#fff; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  .sh-box .sh-x { right:-13px; top:-13px; background:#e5484d; cursor:pointer; }
+  .sh-box .sh-r { left:50%; top:-36px; transform:translateX(-50%); background:#22a06b; cursor:grab; }
+  .sh-box .sh-s { right:-13px; bottom:-13px; background:#7a9cff; cursor:nwse-resize; }
   .tx-layer .tx-h { position:absolute; right:-13px; bottom:-13px; width:22px; height:22px; border-radius:50%; background:#7a9cff; border:3px solid #fff; cursor:nwse-resize; display:none; box-shadow:0 1px 4px rgba(0,0,0,.4); }
   .tx-layer .tx-h::after { content:''; position:absolute; inset:-10px; }
   .tx-layer .tx-mv, .tx-layer .tx-x { position:absolute; top:-15px; width:24px; height:24px; border-radius:50%; display:none; align-items:center; justify-content:center; font:700 13px/1 Inter, sans-serif; color:#fff; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); text-shadow:none; }
@@ -9836,7 +9844,8 @@ function txDraw(ctx, L, W, H) {
   ctx.direction = rtl ? 'rtl' : 'ltr';
   const lines = String(L.t).split('\n'), lh = fs * 1.25;
   const w = Math.max(...lines.map(t => ctx.measureText(t).width)) + pad * 2, h = lines.length * lh + pad * 0.6;
-  const x = L.x * W, y = L.y * H;
+  let x = L.x * W, y = L.y * H;
+  if (L.rot) { ctx.translate(x + w / 2, y + h / 2); ctx.rotate(L.rot * Math.PI / 180); x = -w / 2; y = -h / 2; }
   if (L.style === 'box') { ctx.fillStyle = L.bg || '#000'; const r = fs * 0.25; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); ctx.fill(); }
   const al = L.align === 'center' ? 'center' : L.align === 'left' ? 'left' : L.align === 'right' ? 'right' : (rtl ? 'right' : 'left');
   lines.forEach((t, k) => {
@@ -9879,12 +9888,14 @@ async function bkWrite(b, i) {
   const base = pic.orig || pic.a, dkey = b.id + ':' + base;
   let layers = JSON.parse(JSON.stringify(txDrafts[dkey] || pic.layers || []));
   let sel = null, color = '#ffffff', bg = '#000000', style = 'box', bold = true, tool = 'move', NW = 1000, NH = 1000;
-  const touch = () => { txDrafts[dkey] = layers; txKeep(); };
+  let lastState = JSON.stringify(layers); const hist = [];
+  const touch = () => { const now = JSON.stringify(layers); if (now !== lastState) { hist.push(lastState); if (hist.length > 80) hist.shift(); lastState = now; } txDrafts[dkey] = layers; txKeep(); };
   closeModal();
   openModal(`<div class="modal-wide-mark"></div><div class="modal-sticky"></div>
     <h2 style="margin:0 0 8px;">✏️ Write on the picture</h2>
     <div class="tx-bar">
       <button class="btn-yellow" id="txAdd">＋ Text</button>
+      <button class="btn-soft" id="txUndo" title="Undo (Ctrl+Z)">↶ Undo</button>
       <button class="btn-soft on" data-txt="move" title="Move and choose">✋ Move</button>
       <button class="btn-soft" data-txt="arrow" title="Draw a straight arrow: press and drag">↗ Arrow</button>
       <button class="btn-soft" data-txt="curve" title="Draw a curved arrow: press and drag">↷ Curved</button>
@@ -9906,7 +9917,7 @@ async function bkWrite(b, i) {
       <button class="btn-soft" id="txSmall" title="Smaller / thinner">A−</button><button class="btn-soft" id="txBig" title="Bigger / thicker">A+</button>
       <button class="btn-soft" id="txDel" style="color:#f0a49a;" title="Delete what is chosen">🗑</button>
     </div>
-    <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""><svg id="txSvg" class="tx-svg"></svg></div></div>
+    <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""><svg id="txSvg" class="tx-svg"></svg><div class="sh-box" id="txBox" hidden><span class="sh-r" title="Drag to turn">⟳</span><span class="sh-x" title="Delete">✕</span><span class="sh-s" title="Drag to make bigger or smaller"></span></div></div></div>
     <p class="layer-hint" id="txHint" style="margin:8px 0 0;">Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize.</p>
     <div class="modal-actions"><button class="btn-soft" id="txCancel">Cancel</button><button class="btn-yellow" id="txSave">Save</button></div>`, m => {
     document.getElementById('modal').classList.add('wide', 'big');
@@ -9933,6 +9944,7 @@ async function bkWrite(b, i) {
       el.style.fontSize = Math.max(6, L.fs * W) + 'px'; el.style.color = L.color; el.style.fontWeight = L.bold ? 700 : 500;
       el.style.background = L.style === 'box' ? L.bg : 'transparent';
       el.querySelector('.tx-t').style.textAlign = L.align || 'start';
+      el.style.transform = L.rot ? `rotate(${L.rot}deg)` : '';
       el.style.textShadow = L.style === 'outline' ? [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0]].map(([a, c]) => `${a * 0.06}em ${c * 0.06}em 0 ${L.bg}`).join(',') : 'none';
       el.classList.toggle('sel', L.id === sel);
     };
@@ -9946,25 +9958,70 @@ async function bkWrite(b, i) {
         return `<g data-shape="${L.id}">${selx}<path d="${d}" fill="none" stroke="${L.color}" stroke-width="${g.sw}" stroke-linecap="round" stroke-linejoin="round"/>${h}<path class="hit" d="${d}" fill="none" stroke="transparent" stroke-width="${Math.max(g.sw * 4, NW * 0.02)}"/></g>`;
       }).join('');
     };
+    const box = m.querySelector('#txBox');
+    const shapeBox = () => {
+      const L = cur();
+      if (!L || !(L.type === 'arrow' || L.type === 'pen') || tool !== 'move') { box.hidden = true; return; }
+      const g = txGeom(L, NW, NH), k = (st.clientWidth || 1) / NW;
+      const xs = g.pts.map(p => p[0]).concat(g.head ? g.head.map(p => p[0]) : []), ys = g.pts.map(p => p[1]).concat(g.head ? g.head.map(p => p[1]) : []);
+      const pad = 10;
+      box.hidden = false;
+      box.style.left = Math.min(...xs) * k - pad + 'px'; box.style.top = Math.min(...ys) * k - pad + 'px';
+      box.style.width = (Math.max(...xs) - Math.min(...xs)) * k + pad * 2 + 'px'; box.style.height = (Math.max(...ys) - Math.min(...ys)) * k + pad * 2 + 'px';
+    };
+    const shapeOp = (ev, kind) => {
+      const L = cur(); if (!L) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const r = st.getBoundingClientRect(), k = r.width / NW;
+      const p0 = L.p.map(([x, y]) => [x * NW, y * NH]);
+      const xs = p0.map(p => p[0]), ys = p0.map(p => p[1]);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const at = e => [(e.clientX - r.left) / k, (e.clientY - r.top) / k];
+      const s0 = at(ev), d0 = Math.hypot(s0[0] - cx, s0[1] - cy) || 1, a0 = Math.atan2(s0[1] - cy, s0[0] - cx), w0 = L.w;
+      let moved = false;
+      const mv = e2 => {
+        const q = at(e2); moved = true;
+        let pts;
+        if (kind === 'move') pts = p0.map(([x, y]) => [x + q[0] - s0[0], y + q[1] - s0[1]]);
+        else if (kind === 'scale') { const f = Math.max(0.1, Math.hypot(q[0] - cx, q[1] - cy) / d0); pts = p0.map(([x, y]) => [cx + (x - cx) * f, cy + (y - cy) * f]); }
+        else { const a = Math.atan2(q[1] - cy, q[0] - cx) - a0, c = Math.cos(a), sn = Math.sin(a); pts = p0.map(([x, y]) => [cx + (x - cx) * c - (y - cy) * sn, cy + (x - cx) * sn + (y - cy) * c]); }
+        L.p = pts.map(([x, y]) => [x / NW, y / NH]); drawSvg(); shapeBox();
+      };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) touch(); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+    };
+    box.addEventListener('pointerdown', ev => {
+      if (ev.target.classList.contains('sh-x')) { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== sel); sel = null; touch(); draw(); return; }
+      shapeOp(ev, ev.target.classList.contains('sh-s') ? 'scale' : ev.target.classList.contains('sh-r') ? 'rotate' : 'move');
+    });
     const draw = () => {
       st.querySelectorAll('.tx-layer').forEach(e => { if (!layers.some(l => l.id === e.dataset.id)) e.remove(); });
       layers.filter(l => !l.type || l.type === 'text').forEach(L => {
         let el = st.querySelector(`.tx-layer[data-id="${L.id}"]`);
         if (!el) {
           el = document.createElement('div'); el.className = 'tx-layer'; el.dataset.id = L.id;
-          el.innerHTML = '<span class="tx-t" contenteditable="true" spellcheck="false" dir="auto" data-ph="Write here"></span><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-mv" title="Drag to move">✥</span><span class="tx-x" title="Delete this text">✕</span>';
+          el.innerHTML = '<span class="tx-t" contenteditable="true" spellcheck="false" dir="auto" data-ph="Write here"></span><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-mv" title="Drag to move">✥</span><span class="tx-x" title="Delete this text">✕</span><span class="tx-r" title="Drag to turn">⟳</span>';
           el.querySelector('.tx-t').textContent = L.t; st.appendChild(el);
-          el.querySelector('.tx-t').addEventListener('input', ev => { L.t = ev.target.innerText.replace(/\n$/, ''); if (!L.t) ev.target.innerHTML = ''; touch(); });
+          let tt = null;
+          el.querySelector('.tx-t').addEventListener('input', ev => { L.t = ev.target.innerText.replace(/\n$/, ''); if (!L.t) ev.target.innerHTML = ''; txDrafts[dkey] = layers; txKeep(); clearTimeout(tt); tt = setTimeout(touch, 700); });
           bindLayer(el, L);
         }
         styleEl(el, L);
       });
-      drawSvg(); paintBar();
+      drawSvg(); paintBar(); shapeBox();
     };
     const bindLayer = (el, L) => {
+      el.querySelector('.tx-r').addEventListener('pointerdown', ev => {
+        ev.preventDefault(); ev.stopPropagation(); sel = L.id; draw();
+        const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const a0 = Math.atan2(ev.clientY - cy, ev.clientX - cx), r0 = L.rot || 0;
+        const mv = e2 => { let d = r0 + (Math.atan2(e2.clientY - cy, e2.clientX - cx) - a0) * 180 / Math.PI; d = ((d % 360) + 540) % 360 - 180; if (Math.abs(d) < 4) d = 0; L.rot = Math.round(d); styleEl(el, L); };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); touch(); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      });
       el.querySelector('.tx-x').addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== L.id); sel = null; touch(); draw(); });
       el.addEventListener('pointerdown', ev => {
-        if (ev.target.classList.contains('tx-h') || ev.target.classList.contains('tx-x') || tool !== 'move') return;
+        if (ev.target.classList.contains('tx-h') || ev.target.classList.contains('tx-x') || ev.target.classList.contains('tx-r') || tool !== 'move') return;
         const editing = document.activeElement === el.querySelector('.tx-t');
         const grip = ev.target.classList.contains('tx-mv');
         if (editing && !grip && ev.target.closest('.tx-t')) return;   // while typing: normal text selection
@@ -10048,6 +10105,14 @@ async function bkWrite(b, i) {
     const size = k => withSel(L => { if (L.type === 'arrow' || L.type === 'pen') L.w = Math.min(0.03, Math.max(0.0015, L.w * k)); else L.fs = Math.min(0.5, Math.max(0.01, L.fs * k)); });
     m.querySelector('#txSmall').addEventListener('click', () => size(1 / 1.2));
     m.querySelector('#txBig').addEventListener('click', () => size(1.2));
+    const undo = () => {
+      if (!hist.length) { toast('Nothing to undo'); return; }
+      lastState = hist.pop(); layers = JSON.parse(lastState); sel = null;
+      st.querySelectorAll('.tx-layer').forEach(e => e.remove());
+      txDrafts[dkey] = layers; txKeep(); draw();
+    };
+    m.querySelector('#txUndo').addEventListener('click', undo);
+    m.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); undo(); } });
     const delSel = () => { if (!sel) return; layers = layers.filter(l => l.id !== sel); sel = null; touch(); draw(); };
     m.querySelector('#txDel').addEventListener('click', delSel);
     m.addEventListener('keydown', e => { if ((e.key === 'Delete' || e.key === 'Backspace') && sel && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); delSel(); } });
