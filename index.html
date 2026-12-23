@@ -1102,11 +1102,20 @@
   .tx-layer.sel { border-color:#7a9cff; }
   .tx-layer .tx-t { outline:none; cursor:text; display:inline-block; min-width:.5em; unicode-bidi:plaintext; text-align:start; }
   .tx-layer .tx-t:empty::before { content:attr(data-ph); opacity:.55; }
-  .tx-svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  .tx-svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
   .tx-svg .hit { pointer-events:stroke; cursor:move; }
   .tx-svg path, .tx-svg polygon { pointer-events:none; } .tx-svg .hit { pointer-events:stroke; }
-  .tx-stage.drawing, .tx-stage.drawing .tx-svg .hit { cursor:crosshair; }
+  .tx-stage.drawing, .tx-stage.drawing .tx-svg .hit, .tx-stage.drawing .tx-layer { cursor:crosshair; }
   .modal-sticky { display:none; }
+  .tx-layer.tx-pic { padding:0; border-radius:2px; cursor:move; line-height:0; }
+  .tx-layer.tx-pic img { width:100%; height:100%; display:block; pointer-events:none; user-select:none; }
+  .tx-pick { position:absolute; left:50%; top:120px; transform:translateX(-50%); z-index:5; width:min(760px, 92%); background:var(--bg-2, #26332e); border:1px solid var(--line); border-radius:14px; padding:12px; box-shadow:0 18px 50px rgba(0,0,0,.5); }
+  .tx-pick-head { display:flex; gap:8px; align-items:center; margin-bottom:8px; } .tx-pick-head b { flex:1; }
+  .tx-pick-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:8px; max-height:50vh; overflow:auto; }
+  .tx-pick-grid button { position:relative; background:#fff; border:2px solid transparent; border-radius:8px; padding:0; cursor:pointer; height:100px; overflow:hidden; }
+  .tx-pick-grid button:hover { border-color:#7a5cf0; }
+  .tx-pick-grid img { width:100%; height:100%; object-fit:contain; }
+  .tx-pick-grid span { position:absolute; left:4px; bottom:4px; background:rgba(0,0,0,.6); color:#fff; font-size:11px; padding:1px 6px; border-radius:6px; }
   .tx-layer .tx-r { position:absolute; left:50%; top:-34px; transform:translateX(-50%); width:24px; height:24px; border-radius:50%; display:none; align-items:center; justify-content:center; font:700 14px/1 Inter, sans-serif; color:#fff; background:#22a06b; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:grab; text-shadow:none; }
   .tx-layer.sel .tx-r { display:flex; }
   .sh-box { position:absolute; border:1.5px dashed #7a9cff; border-radius:6px; cursor:move; line-height:1; }
@@ -1615,6 +1624,7 @@
         <button class="action btn-ghost ph-dark" id="bkNewFolder" title="A folder for your PDFs, e.g. العلوم">+ New folder</button>
         <button class="action btn-primary" id="bkAdd">+ Add PDF</button>
         <button class="action btn-ghost ph-dark" id="bkAddPdfTo" hidden title="Put a PDF from your laptop into this folder">+ Add PDF</button>
+        <button class="action btn-ghost ph-dark" id="bkBlank" hidden title="A blank page: put several pictures, text and arrows on it">📄 New page</button>
         <button class="action btn-primary" id="bkAddImg" hidden>+ Add pictures</button>
         <input type="file" id="bkPdfToFile" accept="application/pdf,.pdf" multiple hidden>
         <input type="file" id="bkImgFile" accept="image/*" multiple hidden>
@@ -9448,7 +9458,7 @@ function bkMigrate() {
   });
   if (moved) save();
 }
-function bkBtns(show) { ['bkAdd', 'bkNewImg', 'bkNewFolder', 'bkAddImg', 'bkAddPdfTo', 'bkRenameSec', 'bkBack'].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = !show.includes(id); }); }
+function bkBtns(show) { ['bkAdd', 'bkNewImg', 'bkNewFolder', 'bkAddImg', 'bkBlank', 'bkAddPdfTo', 'bkRenameSec', 'bkBack'].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = !show.includes(id); }); }
 function bkRender() {
   const lib = document.getElementById('bkLibrary'), view = document.getElementById('bkBook');
   if (!lib) return;
@@ -9512,7 +9522,7 @@ function bkRender() {
   document.getElementById('bkCrumbs').innerHTML = `<button data-bkgo="books">${escapeHtml(secTitle('books'))}</button><span>›</span>` + (b.kind === 'images'
     ? `<span class="here">Edit pictures</span>`
     : `<button data-bkgo="bkpdf">PDF</button>${b.folder ? `<span>›</span><button data-bkgo="bkpf-${b.folder}" dir="auto">${escapeHtml(bkFolderName(b.folder))}</button>` : ''}<span>›</span><span class="here" dir="auto">${escapeHtml(b.name)}</span>`);
-  bkBtns(b.kind === 'images' ? ['bkAddImg', 'bkBack'] : ['bkBack']);
+  bkBtns(b.kind === 'images' ? ['bkAddImg', 'bkBlank', 'bkBack'] : ['bkBack']);
   document.getElementById('bkPasteHint').hidden = b.kind !== 'images';
   bkRenderSaved(b);
   { const lb = document.getElementById('bkLayout'); lb.hidden = b.kind !== 'images'; lb.textContent = b.layout === 'one' ? '📐 One picture per page' : '📐 A4 pages (several per page)'; }
@@ -9848,8 +9858,14 @@ async function bkAct(kind) {
 const TX_COLORS = ['#ffffff', '#111111', '#ffd400', '#ff3b30', '#2f7bff', '#22c55e', '#a855f7', '#ff8a00'];
 const txDrafts = (() => { try { return JSON.parse(sessionStorage.getItem('pw-tx-drafts') || '{}'); } catch (e) { return {}; } })();
 const txKeep = () => { try { sessionStorage.setItem('pw-tx-drafts', JSON.stringify(txDrafts)); } catch (e) {} };
-function txDraw(ctx, L, W, H) {
+function txDraw(ctx, L, W, H, imgs) {
   if (L.type === 'arrow' || L.type === 'pen') return txDrawShape(ctx, L, W, H);
+  if (L.type === 'image') {
+    const im = imgs && imgs[L.a]; if (!im) return;
+    const w = L.w * W, h = w * L.ar, x = L.x * W, y = L.y * H;
+    ctx.save(); ctx.translate(x + w / 2, y + h / 2); if (L.rot) ctx.rotate(L.rot * Math.PI / 180);
+    ctx.drawImage(im, -w / 2, -h / 2, w, h); ctx.restore(); return;
+  }
   const fs = Math.max(6, L.fs * W), pad = fs * 0.35;
   ctx.save();
   ctx.font = `${L.bold ? 700 : 500} ${fs}px Inter, 'Segoe UI', Tahoma, sans-serif`;
@@ -9897,18 +9913,54 @@ function txDrawShape(ctx, L, W, H) {
   if (g.head) { ctx.beginPath(); ctx.moveTo(...g.head[0]); ctx.lineTo(...g.head[1]); ctx.lineTo(...g.head[2]); ctx.closePath(); ctx.fill(); }
   ctx.restore();
 }
+// 📄 a blank page: choose its size and color, then put pictures, text and arrows on it
+const BK_SIZES = { a4: [1240, 1754, 'A4 (tall)'], a4w: [1754, 1240, 'A4 (wide)'], sq: [1500, 1500, 'Square'], wide: [1920, 1080, 'Wide 16:9'] };
+const BK_PAGE_COLORS = ['#ffffff', '#fdf6e3', '#fff1b8', '#e8f5e9', '#e3f2fd', '#f3e5f5', '#fde2e4', '#222831'];
+function bkBlankCanvas(bl) { const c = document.createElement('canvas'); c.width = bl.W; c.height = bl.H; const x = c.getContext('2d'); x.fillStyle = bl.c; x.fillRect(0, 0, bl.W, bl.H); return c; }
+function bkNewBlank() {
+  const b = books.find(x => x.id === bkOpenId); if (!b || b.kind !== 'images') return;
+  let size = 'a4', color = '#ffffff';
+  openModal(`<h2>📄 New blank page</h2>
+    <p class="layer-hint" style="margin-top:-4px;">Put several pictures on it, move and resize them, and write.</p>
+    <div class="layer-hint" style="margin:10px 0 6px;">Size</div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">${Object.entries(BK_SIZES).map(([k, v]) => `<button class="btn-soft${k === size ? ' on' : ''}" data-bsz="${k}">${v[2]}</button>`).join('')}</div>
+    <div class="layer-hint" style="margin:12px 0 6px;">Color</div>
+    <div class="tx-bar">${BK_PAGE_COLORS.map(c => `<button class="sw${c === color ? ' on' : ''}" data-bcl="${c}" style="background:${c}"></button>`).join('')}<label class="sw" title="Any color" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red); position:relative;"><input type="color" id="bclPick" style="opacity:0; position:absolute; inset:0; width:100%; height:100%;"></label></div>
+    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="bblOk">Make the page</button></div>`, m => {
+    const paint = () => { m.querySelectorAll('[data-bsz]').forEach(x => x.classList.toggle('on', x.dataset.bsz === size)); m.querySelectorAll('[data-bcl]').forEach(x => x.classList.toggle('on', x.dataset.bcl === color)); };
+    m.querySelectorAll('[data-bsz]').forEach(x => x.addEventListener('click', () => { size = x.dataset.bsz; paint(); }));
+    m.querySelectorAll('[data-bcl]').forEach(x => x.addEventListener('click', () => { color = x.dataset.bcl; paint(); }));
+    m.querySelector('#bclPick').addEventListener('input', e => { color = e.target.value; paint(); });
+    m.querySelector('#bblOk').addEventListener('click', async () => {
+      const btn = m.querySelector('#bblOk'); btn.disabled = true; btn.textContent = 'Making…';
+      try {
+        const assets = await bkAssets(); if (!assets || !store.db) throw new Error('Wait until it says “Saved”');
+        const bl = { W: BK_SIZES[size][0], H: BK_SIZES[size][1], c: color };
+        const blob = await new Promise(r => bkBlankCanvas(bl).toBlob(r, 'image/png'));
+        const up = await assets.upload(blob, upName(`${b.name} - page ${b.imgs.length + 1}.png`)); bkUrlCache[up.id] = up.url;
+        b.imgs.push({ a: up.id, size: blob.size, n: null, blank: bl, enh: true, layers: [] });
+        bkSyncImg(b); save(); bkRender();
+        bkWrite(b, b.imgs.length - 1);
+      } catch (e) { btn.disabled = false; btn.textContent = 'Make the page'; toastErr('New page', e); }
+    });
+  });
+}
 async function bkWrite(b, i) {
   const pic = b.imgs[i]; if (!pic) return;
   const base = pic.orig || pic.a, dkey = b.id + ':' + base;
   let layers = JSON.parse(JSON.stringify(txDrafts[dkey] || pic.layers || []));
   let sel = null, color = '#ffffff', bg = '#000000', style = 'box', bold = true, tool = 'move', NW = 1000, NH = 1000;
+  let blank = pic.blank ? { ...pic.blank } : null;
+  const uploadedHere = new Set(), oldPicIds = new Set((pic.layers || []).filter(l => l.type === 'image').map(l => l.a));
   let lastState = JSON.stringify(layers); const hist = [];
   const touch = () => { const now = JSON.stringify(layers); if (now !== lastState) { hist.push(lastState); if (hist.length > 80) hist.shift(); lastState = now; } txDrafts[dkey] = layers; txKeep(); };
   closeModal();
   openModal(`<div class="modal-wide-mark"></div><div class="modal-sticky"></div>
-    <h2 style="margin:0 0 8px;">✏️ Write on the picture</h2>
+    <h2 style="margin:0 0 8px;">${blank ? '📄 Your page' : '✏️ Write on the picture'}</h2>
+    ${blank ? `<div class="tx-bar"><span class="layer-hint">Page color</span>${BK_PAGE_COLORS.map(c => `<button class="sw" data-pgc="${c}" style="background:${c}"></button>`).join('')}<label class="sw" title="Any color" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red); position:relative;"><input type="color" id="pgcPick" style="opacity:0; position:absolute; inset:0; width:100%; height:100%;"></label><span class="sep"></span><span class="layer-hint">Size</span>${Object.entries(BK_SIZES).map(([k, v]) => `<button class="btn-soft" data-pgs="${k}">${v[2]}</button>`).join('')}</div>` : ''}
     <div class="tx-bar">
       <button class="btn-yellow" id="txAdd">＋ Text</button>
+      <button class="btn-yellow" id="txPic" title="Put a picture on the page (or paste with Ctrl+V / drop it here)">🖼 Picture</button><input type="file" id="txPicFile" accept="image/*" multiple hidden>
       <button class="btn-soft" id="txUndo" title="Undo (Ctrl+Z)">↶ Undo</button>
       <button class="btn-soft" id="txClear" title="Make this picture clearer (sharper and whiter)">✨ Clearer</button>
       <button class="btn-soft on" data-txt="move" title="Move and choose">✋ Move</button>
@@ -9938,15 +9990,56 @@ async function bkWrite(b, i) {
     document.getElementById('modal').classList.add('wide', 'big');
     const st = m.querySelector('#txStage'), img = m.querySelector('#txImg'), svg = m.querySelector('#txSvg'), hint = m.querySelector('#txHint');
     // the picture as it will be used: with “Clearer” on, the dark side bars are cut first, so you write on what will really show
-    let clr = !!pic.enh;
-    const rawCanvas = (async () => { const im = await bkImgEl(bkUrl(base)); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0); return c; })();
+    let clr = !!pic.enh && !blank;
+    if (blank) m.querySelector('#txClear').hidden = true;
+    const rawCanvas = blank ? null : (async () => { const im = await bkImgEl(bkUrl(base)); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0); return c; })();
     let baseCanvas;
     const makeBase = () => {
-      baseCanvas = rawCanvas.then(c => clr ? bkEnhance(c) : (b.clear !== false ? bkTrimDark(c) : c));
+      baseCanvas = blank ? Promise.resolve(bkBlankCanvas(blank)) : rawCanvas.then(c => clr ? bkEnhance(c) : (b.clear !== false ? bkTrimDark(c) : c));
       baseCanvas.then(c => { img.src = c.toDataURL('image/png'); }).catch(() => { img.src = bkUrl(base); });
       const bt = m.querySelector('#txClear'); bt.classList.toggle('on', clr); bt.textContent = clr ? '✨ Clearer: on' : '✨ Clearer';
     };
     makeBase();
+    if (blank) {
+      const paintPg = () => { m.querySelectorAll('[data-pgc]').forEach(x => x.classList.toggle('on', x.dataset.pgc === blank.c)); m.querySelectorAll('[data-pgs]').forEach(x => x.classList.toggle('on', BK_SIZES[x.dataset.pgs][0] === blank.W && BK_SIZES[x.dataset.pgs][1] === blank.H)); };
+      m.querySelectorAll('[data-pgc]').forEach(x => x.addEventListener('click', () => { blank.c = x.dataset.pgc; makeBase(); paintPg(); }));
+      m.querySelector('#pgcPick').addEventListener('input', e => { blank.c = e.target.value; makeBase(); paintPg(); });
+      m.querySelectorAll('[data-pgs]').forEach(x => x.addEventListener('click', () => { const z = BK_SIZES[x.dataset.pgs]; blank.W = z[0]; blank.H = z[1]; makeBase(); paintPg(); }));
+      paintPg();
+    }
+    // 🖼 pictures on the page
+    const addPicFiles = async files => {
+      const assets = await bkAssets(); if (!assets) { toast('Not connected yet'); return; }
+      for (const f of files) {
+        try {
+          toast('Adding the picture…');
+          const im = await bkImgEl(URL.createObjectURL(f));
+          const up = await assets.upload(f, upName(`${b.name} - part ${Date.now()}.${/png/.test(f.type) ? 'png' : 'jpg'}`)); bkUrlCache[up.id] = up.url; uploadedHere.add(up.id);
+          const ar = im.naturalHeight / im.naturalWidth, pageAr = NH / NW;
+          let w = Math.min(0.6, 0.6 * pageAr / ar);
+          const n = layers.filter(l => l.type === 'image').length;
+          const L = { id: 'i' + Date.now() + Math.random().toString(36).slice(2, 5), type: 'image', a: up.id, x: Math.min(0.5, 0.05 + 0.05 * n), y: Math.min(0.7, 0.05 + 0.05 * n), w, ar, rot: 0 };
+          layers.push(L); sel = L.id; tool = 'move'; touch(); draw();
+        } catch (e) { toastErr('Picture', e); }
+      }
+    };
+    window.__txDrop = addPicFiles;
+    m.querySelector('#txPic').addEventListener('click', () => {
+      const pics = b.imgs.map((p, k) => ({ p, k })).filter(x => x.k !== i);
+      if (!pics.length) { m.querySelector('#txPicFile').click(); return; }
+      // choose from this project, or from the computer
+      const pop = document.createElement('div'); pop.className = 'tx-pick';
+      pop.innerHTML = `<div class="tx-pick-head"><b>Choose a picture</b><button class="btn-soft" id="txPickPc">💻 From the computer</button><button class="btn-soft" id="txPickX">✕</button></div><div class="tx-pick-grid">${pics.map(x => `<button data-tpk="${x.k}"><img src="${bkUrl(x.p.a)}" alt=""><span>#${x.k + 1}</span></button>`).join('')}</div><p class="layer-hint" style="margin:6px 0 0;">You can also paste (Ctrl+V) or drop a picture on the page.</p>`;
+      m.appendChild(pop);
+      pop.addEventListener('click', async e => {
+        if (e.target.closest('#txPickX')) { pop.remove(); return; }
+        if (e.target.closest('#txPickPc')) { pop.remove(); m.querySelector('#txPicFile').click(); return; }
+        const t = e.target.closest('[data-tpk]'); if (!t) return;
+        pop.remove();
+        try { const bl = await bkImageOf(b, +t.dataset.tpk); await addPicFiles([new File([bl], 'part.' + (/png/.test(bl.type) ? 'png' : 'jpg'), { type: bl.type || 'image/jpeg' })]); } catch (err) { toastErr('Picture', err); }
+      });
+    });
+    m.querySelector('#txPicFile').addEventListener('change', e => { const fl = [...e.target.files]; e.target.value = ''; if (fl.length) addPicFiles(fl); });
     m.querySelector('#txClear').addEventListener('click', () => { clr = !clr; makeBase(); toast(clr ? 'Clearer ✓ — Save to keep it' : 'Back to the original picture'); });
     const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
     const cur = () => layers.find(l => l.id === sel);
@@ -10031,7 +10124,42 @@ async function bkWrite(b, i) {
         }
         styleEl(el, L);
       });
+      // pictures on the page (under the arrows and the text)
+      layers.filter(l => l.type === 'image').forEach(L => {
+        let el = st.querySelector(`.tx-layer[data-id="${L.id}"]`);
+        if (!el) {
+          el = document.createElement('div'); el.className = 'tx-layer tx-pic'; el.dataset.id = L.id;
+          el.innerHTML = `<img src="${bkUrl(L.a)}" alt="" draggable="false"><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-x" title="Delete this picture">✕</span><span class="tx-r" title="Drag to turn">⟳</span>`;
+          st.insertBefore(el, svg); bindPic(el, L);
+        }
+        const W = st.clientWidth || 1, H = st.clientHeight || 1;
+        el.style.left = L.x * W + 'px'; el.style.top = L.y * H + 'px'; el.style.width = L.w * W + 'px'; el.style.height = L.w * W * L.ar + 'px';
+        el.style.transform = L.rot ? `rotate(${L.rot}deg)` : '';
+        el.classList.toggle('sel', L.id === sel);
+      });
       drawSvg(); paintBar(); shapeBox();
+    };
+    const bindPic = (el, L) => {
+      const drag = (ev, kind) => {
+        if (tool !== 'move') return;
+        ev.preventDefault(); ev.stopPropagation(); sel = L.id; draw();
+        const W = st.clientWidth, H = st.clientHeight, sx = ev.clientX, sy = ev.clientY, o = { x: L.x, y: L.y, w: L.w, rot: L.rot || 0 };
+        const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, a0 = Math.atan2(sy - cy, sx - cx), d0 = Math.hypot(sx - cx, sy - cy) || 1;
+        let moved = false;
+        const mv = e2 => {
+          moved = true;
+          if (kind === 'move') { L.x = o.x + (e2.clientX - sx) / W; L.y = o.y + (e2.clientY - sy) / H; }
+          else if (kind === 'size') { const f = Math.max(0.05, Math.hypot(e2.clientX - cx, e2.clientY - cy) / d0); const nw = Math.min(3, Math.max(0.03, o.w * f)); L.x = o.x + (o.w - nw) * W / 2 / W; L.y = o.y + (o.w - nw) * L.ar * W / 2 / H; L.w = nw; }
+          else { let d = o.rot + (Math.atan2(e2.clientY - cy, e2.clientX - cx) - a0) * 180 / Math.PI; d = ((d % 360) + 540) % 360 - 180; if (Math.abs(d) < 4) d = 0; L.rot = Math.round(d); }
+          draw();
+        };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) touch(); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      };
+      el.addEventListener('pointerdown', ev => {
+        if (ev.target.classList.contains('tx-x')) { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== L.id); sel = null; touch(); draw(); return; }
+        drag(ev, ev.target.classList.contains('tx-h') ? 'size' : ev.target.classList.contains('tx-r') ? 'rot' : 'move');
+      });
     };
     const bindLayer = (el, L) => {
       el.querySelector('.tx-r').addEventListener('pointerdown', ev => {
@@ -10079,7 +10207,7 @@ async function bkWrite(b, i) {
     const frac = e => { const r = st.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
     // drawing arrows / pen, and choosing+moving shapes
     st.addEventListener('pointerdown', e => {
-      if (e.target.closest('.tx-layer')) return;
+      if (tool === 'move' && e.target.closest('.tx-layer')) return;
       if (tool === 'move') {
         const g = e.target.closest && e.target.closest('[data-shape]');
         if (!g) { sel = null; document.activeElement && document.activeElement.blur && document.activeElement.blur(); draw(); return; }
@@ -10142,7 +10270,8 @@ async function bkWrite(b, i) {
     m.querySelector('#txCancel').addEventListener('click', () => {
       const changed = JSON.stringify(layers) !== JSON.stringify(pic.layers || []);
       if (changed && !confirm('Leave without saving? Your writing on this picture will be lost.')) return;
-      delete txDrafts[dkey]; txKeep(); closeModal();
+      delete txDrafts[dkey]; txKeep(); closeModal(); window.__txDrop = null;
+      (async () => { const assets = await bkAssets(); if (assets) for (const id of uploadedHere) { try { await assets.delete(id); } catch (e) {} } })();
     });
     m.querySelector('#txSave').addEventListener('click', async () => {
       const btn = m.querySelector('#txSave'); btn.disabled = true; btn.textContent = 'Saving…';
@@ -10154,17 +10283,25 @@ async function bkWrite(b, i) {
         const c = document.createElement('canvas'); c.width = W; c.height = H;
         const ctx = c.getContext('2d'); ctx.drawImage(bc, 0, 0);
         try { await document.fonts.ready; } catch (e) {}
-        layers.forEach(L => txDraw(ctx, L, W, H));
+        const ims = {};
+        for (const L of layers.filter(l => l.type === 'image')) { if (!ims[L.a]) ims[L.a] = await bkImgEl(bkUrl(L.a)); }
+        const order = l => l.type === 'image' ? 0 : (l.type === 'arrow' || l.type === 'pen') ? 1 : 2;
+        layers.slice().sort((p, q) => order(p) - order(q)).forEach(L => txDraw(ctx, L, W, H, ims));
         const blob = await new Promise(r => c.toBlob(r, 'image/png'));
         const prev = pic.a;
-        if (layers.length || clr) {
+        if (layers.length || clr || blank) {
           const up = await assets.upload(blob, upName(`${b.name} - picture ${i + 1}${layers.length ? ' (with text)' : ' (clear)'}.png`)); bkUrlCache[up.id] = up.url;
           pic.orig = base; pic.a = up.id; pic.layers = layers; pic.size = blob.size;
         } else { pic.a = base; delete pic.orig; delete pic.layers; }
-        if (clr) pic.enh = true; else delete pic.enh;
+        if (clr || blank) pic.enh = true; else delete pic.enh;
+        if (blank) { pic.blank = blank; if (pic.orig) { const o = pic.orig; delete pic.orig; if (o !== pic.a) { try { await assets.delete(o); } catch (e) {} } } }
+        // pictures that were put on the page and then removed
+        const keep = new Set(layers.filter(l => l.type === 'image').map(l => l.a));
+        for (const id of new Set([...uploadedHere, ...oldPicIds])) if (!keep.has(id)) { try { await assets.delete(id); } catch (e) {} }
+        window.__txDrop = null;
         delete txDrafts[dkey]; txKeep();
         bkSyncImg(b); save(); closeModal(); bkRender(); toast('Saved ✓');
-        if (prev !== base && prev !== pic.a) { try { await assets.delete(prev); } catch (e) {} }
+        if ((blank || prev !== base) && prev !== pic.a) { try { await assets.delete(prev); } catch (e) {} }
       } catch (e) { console.error(e); btn.disabled = false; btn.textContent = 'Save'; toastErr('Save', e); }
     });
     if (txDrafts[dkey]) toast('Your unsaved writing is back');
@@ -10624,6 +10761,12 @@ function bkAddImages(files) {
 }
 // Ctrl+V in a pictures book → the screenshot becomes the next page
 window.addEventListener('paste', e => {
+  if (window.__txDrop && document.querySelector('#modalBack.open #txStage')) {
+    const t0 = e.target; if (t0 && t0.closest && t0.closest('[contenteditable="true"]')) return;
+    const fl = [...((e.clipboardData && e.clipboardData.items) || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
+    if (fl.length) { e.preventDefault(); e.stopImmediatePropagation(); window.__txDrop(fl); }
+    return;
+  }
   const b = bkOpenId && books.find(x => x.id === bkOpenId);
   if (!b || b.kind !== 'images' || !location.hash.startsWith('#bk-')) return;
   const t = e.target; if (t && t.closest && t.closest('input, textarea, [contenteditable="true"], #aiPanel')) return;
@@ -10688,6 +10831,7 @@ document.addEventListener('dragend', () => { bkDragFrom = null; document.querySe
   g('bkDelPicked').addEventListener('click', () => bkChooseThen('delete'));
   g('bkClear').addEventListener('click', () => { const b = books.find(x => x.id === bkOpenId); if (!b) return; b.clear = b.clear === false ? true : false; save(); bkRender(); toast(b.clear ? 'Pages will be made clearer when you download or send them' : 'Pages stay exactly as you took them'); });
   g('bkAddImg').addEventListener('click', () => g('bkImgFile').click());
+  g('bkBlank').addEventListener('click', () => bkNewBlank());
   g('bkImgFile').addEventListener('change', e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) bkAddImages(l); });
   g('bkFile').addEventListener('change', e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) bkAddPdfsHere(l); });
   g('bkBack').addEventListener('click', () => {
@@ -11143,6 +11287,7 @@ GROUP_ORDER.push('Files');
     e.preventDefault(); e.stopPropagation();
     hide();
     const dt = e.dataTransfer;
+    if (window.__txDrop && document.querySelector('#modalBack.open #txStage')) { const fl = [...(dt.files || [])].filter(f => /^image\//.test(f.type)); if (fl.length) window.__txDrop(fl); return; }
     if (typeof aiOverPanel === 'function' && aiOverPanel(e)) { safe('Drop', () => { if (!aiTakeDrop(dt)) toast("Couldn't read that — try saving it to your computer first"); }); return; }
     const list = [...(dt.files || [])];
     const text = list.length ? '' : (dt.getData('text/plain') || dt.getData('text/uri-list') || '').trim();
