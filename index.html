@@ -2427,7 +2427,7 @@ function save() {
 const flushSave = () => { if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.dispatchEvent(new Event('input', { bubbles: true })); if (saveTimer) save(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 window.addEventListener('pagehide', flushSave);
-window.addEventListener('beforeunload', e => { flushSave(); if (saveBusy > 0 || saveTimer) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { const pending = saveBusy > 0 || !!saveTimer; flushSave(); if (pending) { e.preventDefault(); e.returnValue = ''; } });   // asks only when something is still on its way to Drive
 
 function scheduleSave() {
   clearTimeout(saveTimer);
