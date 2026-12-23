@@ -10291,15 +10291,25 @@ async function bkWrite(b, i) {
           else { const e = st.querySelector(`.tx-layer[data-id="${R.id}"]`); if (!e) return null; c = [e.offsetLeft + e.offsetWidth / 2, e.offsetTop + e.offsetHeight / 2]; }
           return { R, o: JSON.parse(JSON.stringify(R)) };
         }).filter(Boolean);
+        // things lower on the page get pushed down (or pulled up) when this picture gets taller (like a notebook page)
+        const oldBottom = pB;
+        const topOf = R => (R.type === 'arrow' || R.type === 'pen') ? Math.min(...R.p.map(q => q[1] * H)) : R.type === 'image' ? R.y * H : (() => { const e = st.querySelector(`.tx-layer[data-id="${R.id}"]`); return e ? e.offsetTop : R.y * H; })();
+        const below = kind !== 'size' ? [] : layers.filter(R => R !== L && !riders.some(x => x.R === R) && topOf(R) >= oldBottom - 4).map(R => ({ R, o: JSON.parse(JSON.stringify(R)) }));
+        const push = d => below.forEach(({ R, o: q }) => { if (R.type === 'arrow' || R.type === 'pen') R.p = q.p.map(([x, y]) => [x, y + d / H]); else R.y = q.y + d / H; });
         const carry = (dx, dy, f) => riders.forEach(({ R, o: q }) => {
-          const tp = (x, y) => [(pcx + (x - pcx) * f + dx) / W, (pcy + (y - pcy) * f + dy) / H];
+          const tp = (x, y) => [(pL + (x - pL) * f + dx) / W, (pT + (y - pT) * f + dy) / H];
           if (R.type === 'arrow' || R.type === 'pen') { R.p = q.p.map(([x, y]) => tp(x * W, y * H)); if (q.w) R.w = q.w * (f > 1 ? Math.min(f, 2.5) : Math.max(f, 0.5)); }
           else { const n = tp(q.x * W, q.y * H); R.x = n[0]; R.y = n[1]; R.fs = q.fs * f; }
         });
         const mv = e2 => {
           moved = true;
           if (kind === 'move') { L.x = o.x + (e2.clientX - sx) / W; L.y = o.y + (e2.clientY - sy) / H; carry(e2.clientX - sx, e2.clientY - sy, 1); }
-          else if (kind === 'size') { const f = Math.max(0.05, Math.hypot(e2.clientX - cx, e2.clientY - cy) / d0); const nw = Math.min(3, Math.max(0.03, o.w * f)); L.x = o.x + (o.w - nw) * W / 2 / W; L.y = o.y + (o.w - nw) * L.ar * W / 2 / H; L.w = nw; carry(0, 0, nw / o.w); }
+          else if (kind === 'size') {   // grows from its top-left corner: down and to the side, like a notebook
+            const rr = st.getBoundingClientRect(), ax = rr.left + o.x * W, ay = rr.top + o.y * H;
+            const f = Math.max(0.05, Math.hypot(e2.clientX - ax, e2.clientY - ay) / (Math.hypot(sx - ax, sy - ay) || 1));
+            const nw = Math.min(3, Math.max(0.03, o.w * f)); L.x = o.x; L.y = o.y; L.w = nw;
+            carry(0, 0, nw / o.w); push((L.y + L.w * L.ar * W / H) * H - oldBottom);
+          }
           else { let d = o.rot + (Math.atan2(e2.clientY - cy, e2.clientX - cx) - a0) * 180 / Math.PI; d = ((d % 360) + 540) % 360 - 180; if (Math.abs(d) < 4) d = 0; L.rot = Math.round(d); }
           draw();
         };
@@ -10540,7 +10550,8 @@ async function bkWrite(b, i) {
       }, 250);
     };
     const withSel = f => { const L = cur(); if (L) { f(L); touch(); draw(); } };
-    img.addEventListener('load', () => { NW = img.naturalWidth || 1000; NH = img.naturalHeight || 1000; draw(); });
+    let linked = false;
+    img.addEventListener('load', () => { NW = img.naturalWidth || 1000; NH = img.naturalHeight || 1000; draw(); if (!linked) { linked = true; layers.filter(R => R.type !== 'image' && !('on' in R)).forEach(attach); } });
     fillRows();
     new ResizeObserver(draw).observe(st);
     m.querySelectorAll('[data-txt]').forEach(x => x.addEventListener('click', () => { tool = x.dataset.txt; if (tool !== 'move') sel = null; draw(); }));
