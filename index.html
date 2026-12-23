@@ -1120,7 +1120,8 @@
   .tx-layer .tx-x { right:-15px; background:#e5484d; cursor:pointer; }
   .tx-layer.sel .tx-h, .tx-layer.sel .tx-mv, .tx-layer.sel .tx-x { display:flex; }
   .bk-zoom-img { max-height: 70vh; overflow: auto; background: #fff; border-radius: 8px; text-align: center; }
-  .bk-zoom-img canvas { max-width: 100%; height: auto; }
+  .bk-zoom-img canvas, .bk-zoom-img .bk-zoom-pic { max-width: 100%; height: auto; display:block; margin:0 auto; }
+  .bk-zoom-img .bk-zoom-pic { cursor:grab; }
   .bk-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
   .bk-paste { border: 2px dashed #6a7fb0; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; color: var(--text-2); font-size: 14px; background: rgba(156,184,255,.06); }
   .bk-pg.drop-before .bk-thumb { box-shadow: -5px 0 0 #9cb8ff; }
@@ -10152,7 +10153,18 @@ async function bkZoom(i) {
   const show = async () => {
     const box = document.querySelector('#bkZoomImg'); if (!box) return;
     box.innerHTML = '<div class="layer-hint" style="padding:40px; text-align:center;">Loading…</div>';
-    try { let c = await bkRenderPage(b, i, b.kind === 'images' ? null : Math.min(1100, Math.round(window.innerWidth * 0.86))); if (b.kind === 'images' && b.clear !== false) c = bkEnhance(c); box.innerHTML = ''; box.appendChild(c); } catch (e) { box.innerHTML = '<div class="layer-hint">Could not show this page</div>'; }
+    try {
+      let c = await bkRenderPage(b, i, b.kind === 'images' ? null : Math.min(1100, Math.round(window.innerWidth * 0.86))); if (b.kind === 'images' && b.clear !== false) c = bkEnhance(c);
+      if (b.kind === 'images') {
+        // a real picture you can drag straight into WhatsApp, a chat or a folder
+        const bl = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.93));
+        const file = new File([bl], `${(b.name || 'picture').replace(/[\\/:*?"<>|]/g, '-')} - ${i + 1}.jpg`, { type: 'image/jpeg' });
+        const im = document.createElement('img'); im.src = URL.createObjectURL(file); im.alt = file.name; im.draggable = true; im.className = 'bk-zoom-pic';
+        im.title = 'Drag this picture into WhatsApp, a chat or a folder';
+        im.addEventListener('dragstart', e => { try { e.dataTransfer.items.add(file); } catch (err) {} try { e.dataTransfer.setData('DownloadURL', `image/jpeg:${file.name}:${im.src}`); } catch (err) {} e.dataTransfer.effectAllowed = 'copy'; });
+        box.innerHTML = ''; box.appendChild(im);
+      } else { box.innerHTML = ''; box.appendChild(c); }
+    } catch (e) { box.innerHTML = '<div class="layer-hint">Could not show this page</div>'; }
     document.querySelector('#bkZoomTitle').textContent = `#${i + 1} of ${b.pages}`;
     document.querySelector('#bkLabel').value = b.labels && b.labels[i] != null ? b.labels[i] : '';
     document.querySelector('#bkZoomPick').textContent = bkSel.has(i) ? '✓ Picked — tap to un-pick' : '+ Pick this page';
@@ -10191,17 +10203,6 @@ async function bkZoom(i) {
       catch (e) { toast('Your browser did not allow copying the picture'); }
     });
     // drag the picture out of the site (to your desktop or a folder)
-    const zi = m.querySelector('#bkZoomImg');
-    zi.setAttribute('draggable', 'true'); zi.title = 'Drag the picture out to your desktop or a folder';
-    zi.addEventListener('pointerenter', async () => {
-      if (zi._u && zi._i === i) return;
-      try { const c = await bkRenderPage(b, i); const bl = await new Promise(r => c.toBlob(r, 'image/png')); zi._u = URL.createObjectURL(bl); zi._i = i; } catch (e) {}
-    });
-    zi.addEventListener('dragstart', e => {
-      if (!zi._u || zi._i !== i) { e.preventDefault(); toast('Getting the picture ready — drag it again in a second'); return; }
-      try { e.dataTransfer.setData('DownloadURL', `image/png:${(b.name || 'picture').replace(/:/g, '-')} ${i + 1}.png:${zi._u}`); } catch (err) {}
-      e.dataTransfer.effectAllowed = 'copy';
-    });
     const rm = m.querySelector('#bkRemove');
     if (rm) rm.addEventListener('click', async () => {
       if (!confirm('Remove this page from the book?')) return;
