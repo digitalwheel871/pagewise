@@ -9970,7 +9970,12 @@ function txGeom(L, W, H) {
       const c = [mx - dy * L.bend, my + dx * L.bend];
       pts = []; for (let k = 0; k <= 24; k++) { const t = k / 24; pts.push([(1 - t) * (1 - t) * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) * (1 - t) * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]]); }
     } else pts = [a, b];
-  } else pts = L.p.map(P);
+  } else {
+    pts = L.p.map(P);
+    if (L.type === 'pen' && !L.shape && pts.length > 3) {   // smooth the hand-drawn line
+      for (let it = 0; it < 2; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const p0 = pts[k], p1 = pts[k + 1]; q.push([p0[0] * 0.75 + p1[0] * 0.25, p0[1] * 0.75 + p1[1] * 0.25], [p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]); } q.push(pts[pts.length - 1]); pts = q; }
+    }
+  }
   const sw = Math.max(1, L.w * W);
   // arrow head direction: from a point a bit back along the line
   let back = pts[pts.length - 1], need = sw * 4;
@@ -10044,7 +10049,8 @@ async function bkWrite(b, i) {
       <button class="btn-soft" data-txt="elbowh" title="L-shaped arrow: goes to the side first, then up or down">↳</button>
       <button class="btn-soft" data-txt="line" title="Draw a straight line: press and drag (hold Shift for a straight across line)">╱ Line</button>
       <button class="btn-soft" data-txt="divider" title="Tap where the next question starts: a line across the whole page">➖ Divider</button>
-      <button class="btn-soft" data-txt="pen" title="Draw by hand">✎ Draw</button>
+      <button class="btn-soft" data-txt="pen" title="Draw by hand — any shape, completely free">✎ Draw</button>
+      <button class="btn-soft" data-txt="circle" title="Draw a circle or oval around something: press and drag">◯ Circle</button>
       <button class="btn-soft" data-txt="penarrow" title="Draw by hand, ending with an arrow head">✎➝ Hand arrow</button>
       <span class="sep"></span>
       <span class="layer-hint">Color</span><span class="sw-row" data-row="txc"></span>
@@ -10120,7 +10126,7 @@ async function bkWrite(b, i) {
     });
     m.querySelector('#txPicFile').addEventListener('change', e => { const fl = [...e.target.files]; e.target.value = ''; if (fl.length) addPicFiles(fl); });
     m.querySelector('#txClear').addEventListener('click', () => { clr = !clr; makeBase(); toast(clr ? 'Clearer ✓ — Save to keep it' : 'Back to the original picture'); });
-    const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen.', elbowv: 'Press where the arrow starts and drag to where it points — it goes up/down first, then to the side (like an L).', elbowh: 'Press and drag — it goes to the side first, then up/down.', line: 'Press and drag — a straight line. It snaps level when it is almost flat.', divider: 'Tap on the page where the next question starts — a line goes across the whole page.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
+    const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen — any shape you like, completely free.', circle: 'Press and drag over what you want to circle — a circle / oval.', elbowv: 'Press where the arrow starts and drag to where it points — it goes up/down first, then to the side (like an L).', elbowh: 'Press and drag — it goes to the side first, then up/down.', line: 'Press and drag — a straight line. It snaps level when it is almost flat.', divider: 'Tap on the page where the next question starts — a line goes across the whole page.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
     const cur = () => layers.find(l => l.id === sel);
     const paintBar = () => {
       const L = cur(), c = L || { color, bg, style, bold };
@@ -10372,18 +10378,23 @@ async function bkWrite(b, i) {
       }
       e.preventDefault();
       const start = frac(e), w = (tool === 'pen' || tool === 'penarrow') ? 0.004 : 0.0045;
-      const lc = (tool === 'line' || tool === 'divider') && color.toLowerCase() === '#ffffff' && !(blank && blank.c === '#222831') ? '#555555' : color;
+      const lc = (tool === 'line' || tool === 'divider' || tool === 'circle') && color.toLowerCase() === '#ffffff' && !(blank && blank.c === '#222831') ? '#555555' : color;
       if (tool === 'divider') {   // one tap: a line across the page
         const D = { id: 's' + Date.now(), type: 'arrow', p: [[0.04, start[1]], [0.96, start[1]]], color: lc, w: 0.003, bend: 0, head: false };
         layers.push(D); sel = null; touch(); draw(); return;
       }
-      const L = tool.startsWith('pen')
+      const L = tool === 'circle'
+        ? { id: 's' + Date.now(), type: 'pen', shape: 'ellipse', p: [start, start], color: lc, w: 0.004, head: false, c0: start }
+        : tool.startsWith('pen')
         ? { id: 's' + Date.now(), type: 'pen', p: [start], color, w, head: tool === 'penarrow' }
         : { id: 's' + Date.now(), type: 'arrow', p: [start, start], color: tool === 'line' ? lc : color, w, bend: tool === 'curve' ? 0.25 : tool === 'curve2' ? -0.25 : 0, head: tool !== 'line', ...(tool === 'elbowv' ? { elbow: 'v' } : tool === 'elbowh' ? { elbow: 'h' } : {}) };
       layers.push(L); sel = L.id;
       const mv = e2 => {
         const f = frac(e2);
-        if (L.type === 'pen') { const q = L.p[L.p.length - 1]; if (Math.hypot((f[0] - q[0]) * NW, (f[1] - q[1]) * NH) > NW * 0.003) L.p.push(f); }
+        if (L.shape === 'ellipse') {
+          const a = L.c0, cx = (a[0] + f[0]) / 2, cy = (a[1] + f[1]) / 2, rx = Math.abs(f[0] - a[0]) / 2, ry = Math.abs(f[1] - a[1]) / 2;
+          L.p = []; for (let k = 0; k <= 48; k++) { const t = k / 48 * Math.PI * 2; L.p.push([cx + rx * Math.cos(t), cy + ry * Math.sin(t)]); }
+        } else if (L.type === 'pen') { const q = L.p[L.p.length - 1]; if (Math.hypot((f[0] - q[0]) * NW, (f[1] - q[1]) * NH) > NW * 0.003) L.p.push(f); }
         else {
           L.p[1] = f;
           if (tool === 'line') {   // snap level / upright when almost
@@ -10396,7 +10407,8 @@ async function bkWrite(b, i) {
       };
       const up = () => {
         window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
-        const tiny = L.type === 'pen' ? L.p.length < 2 : Math.hypot((L.p[1][0] - L.p[0][0]) * NW, (L.p[1][1] - L.p[0][1]) * NH) < NW * 0.01;
+        if (L.shape === 'ellipse') delete L.c0;
+        const tiny = L.shape === 'ellipse' ? L.p.length < 10 : L.type === 'pen' ? L.p.length < 2 : Math.hypot((L.p[1][0] - L.p[0][0]) * NW, (L.p[1][1] - L.p[0][1]) * NH) < NW * 0.01;
         if (tiny) { layers = layers.filter(l => l !== L); sel = null; }
         touch(); draw();
       };
