@@ -10000,11 +10000,10 @@ const BK_PAGE_COLORS = ['#ffffff', '#fdf6e3', '#fff1b8', '#e8f5e9', '#e3f2fd', '
 function bkBlankCanvas(bl) { const c = document.createElement('canvas'); c.width = bl.W; c.height = bl.H; const x = c.getContext('2d'); x.fillStyle = bl.c; x.fillRect(0, 0, bl.W, bl.H); return c; }
 function bkNewBlank() {
   const b = books.find(x => x.id === bkOpenId); if (!b || b.kind !== 'images') return;
-  let size = 'a4', color = '#ffffff';
+  let size = 'wide', color = '#ffffff';
   openModal(`<h2>📄 New blank page</h2>
     <p class="layer-hint" style="margin-top:-4px;">Put several pictures on it, move and resize them, and write.</p>
-    <div class="layer-hint" style="margin:10px 0 6px;">Size</div>
-    <div style="display:flex; gap:6px; flex-wrap:wrap;">${Object.entries(BK_SIZES).map(([k, v]) => `<button class="btn-soft${k === size ? ' on' : ''}" data-bsz="${k}">${v[2]}</button>`).join('')}</div>
+    <p class="layer-hint" style="margin:6px 0 0;">It works like a notebook: press Enter to go down — the page gets longer by itself. Drag its edge to make it wider or narrower.</p>
     <div class="layer-hint" style="margin:12px 0 6px;">Color</div>
     <div class="tx-bar">${BK_PAGE_COLORS.map(c => `<button class="sw${c === color ? ' on' : ''}" data-bcl="${c}" style="background:${c}"></button>`).join('')}<label class="sw" title="Any color" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red); position:relative;"><input type="color" id="bclPick" style="opacity:0; position:absolute; inset:0; width:100%; height:100%;"></label></div>
     <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="bblOk">Make the page</button></div>`, m => {
@@ -10038,7 +10037,7 @@ async function bkWrite(b, i) {
   closeModal();
   openModal(`<div class="modal-wide-mark"></div><div class="modal-sticky"></div>
     <h2 style="margin:0 0 8px;">${blank ? '📄 Your page' : '✏️ Write on the picture'}</h2>
-    ${blank ? `<div class="tx-bar"><span class="layer-hint">Page color</span><span class="sw-row" data-row="pgc"></span><span class="sep"></span><span class="layer-hint">Size</span>${Object.entries(BK_SIZES).map(([k, v]) => `<button class="btn-soft" data-pgs="${k}">${v[2]}</button>`).join('')}</div>` : ''}
+    ${blank ? `<div class="tx-bar"><span class="layer-hint">Page color</span><span class="sw-row" data-row="pgc"></span></div>` : ''}
     <div class="tx-bar">
       <button class="btn-yellow" id="txAdd">＋ Text</button>
       <button class="btn-yellow" id="txPic" title="Put a picture on the page (or paste with Ctrl+V / drop it here)">🖼 Picture</button><input type="file" id="txPicFile" accept="image/*" multiple hidden>
