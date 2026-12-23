@@ -3700,6 +3700,14 @@ function renderInner() {
   const prevBtn = document.getElementById('prevBtn');
   const nextBtn = document.getElementById('nextBtn');
 
+  { // two pages must never be the same page underneath (then a change to one shows on both)
+    const seenObj = new Set(), seenId = new Set();
+    nb.pages.forEach((pg, i) => {
+      if (seenObj.has(pg)) { pg = nb.pages[i] = JSON.parse(JSON.stringify(pg)); pg.elements.forEach((e, k) => { e.id = 'e' + Date.now() + k + Math.floor(Math.random() * 1000); }); }
+      if (seenId.has(pg.id)) pg.id = Date.now().toString() + i + Math.floor(Math.random() * 1000);
+      seenObj.add(pg); seenId.add(pg.id);
+    });
+  }
   const isDoc = !!nb.doc;
   if (isDoc) {   // a note: no index — just its pages
     if (!pages.length) pages.push(newPage());
