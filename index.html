@@ -10558,8 +10558,16 @@ async function bkWrite(b, i) {
     m.querySelector('#txAdd').addEventListener('click', () => {
       tool = 'move';
       const L = { id: 't' + Date.now(), type: 'text', t: '', x: 0.1, y: 0.1 + 0.08 * (layers.length % 8), fs: 0.06, color, bg, style, bold };
-      layers.push(L); sel = L.id; draw(); attach(L); touch();
-      st.querySelector(`.tx-layer[data-id="${L.id}"] .tx-t`).focus();
+      if (blank && layers.length) {   // on a page: the next text goes under what is already written (like the next line in a notebook)
+        const SW = st.clientWidth || 1, SH = st.clientHeight || 1;
+        let bottom = 0; st.querySelectorAll('.tx-layer').forEach(e => { bottom = Math.max(bottom, e.offsetTop + e.offsetHeight); });
+        layers.filter(l => l.type === 'arrow' || l.type === 'pen').forEach(l => l.p.forEach(q => { bottom = Math.max(bottom, q[1] * SH); }));
+        const lastT = [...layers].reverse().find(l => !l.type || l.type === 'text');
+        if (lastT) L.fs = lastT.fs;
+        L.x = 0.05; L.y = (bottom + 10) / SH;
+      }
+      layers.push(L); sel = L.id; draw(); attach(L); touch(); if (blank) ensureFits();
+      const te = st.querySelector(`.tx-layer[data-id="${L.id}"] .tx-t`); te.focus(); setTimeout(() => te.scrollIntoView && te.scrollIntoView({ block: 'nearest' }), 350);
     });
 
     m.querySelectorAll('[data-txs]').forEach(x => x.addEventListener('click', () => { style = x.dataset.txs; withSel(L => { if (!L.type || L.type === 'text') L.style = style; }); paintBar(); }));
