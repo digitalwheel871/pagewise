@@ -10503,8 +10503,10 @@ async function bkWrite(b, i) {
     }
     // tap outside the page (the dark area, or empty space in the window) → nothing chosen
     m.addEventListener('pointerdown', e => {
-      if (!sel) return;
       const t = e.target;
+      // tap outside the page while drawing (Line, Arrow, Draw…) → back to normal (✋ Move)
+      if (tool !== 'move' && t.isConnected && !(e.composedPath && e.composedPath().some(n => n.id === 'txStage')) && !t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, .tx-cropper, button, input, label, .modal-actions')) { tool = 'move'; sel = null; draw(); return; }
+      if (!sel) return;
       if (!t.isConnected || (e.composedPath && e.composedPath().some(n => n.id === 'txStage'))) return;   // (the page redraws what you tapped)
       if (t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, .tx-cropper, button, input, label, .modal-actions')) return;
       sel = null; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); draw();
@@ -10557,6 +10559,7 @@ async function bkWrite(b, i) {
       layers.push(D); sel = D.id; touch(); draw(); toast('Duplicated ✓');
     };
     m.querySelector('#txDup').addEventListener('click', dupSel);
+    m.addEventListener('keydown', e => { if (e.key === 'Escape' && tool !== 'move') { e.preventDefault(); tool = 'move'; sel = null; draw(); } });
     m.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); dupSel(); } });
     const delSel = () => { if (!sel) return; layers = layers.filter(l => l.id !== sel); sel = null; touch(); draw(); };
     m.querySelector('#txDel').addEventListener('click', delSel);
