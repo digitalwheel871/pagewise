@@ -1155,6 +1155,9 @@
   .tx-layer.sel .tx-r { display:flex; }
   .sh-box { position:absolute; border:1.5px dashed #7a9cff; border-radius:6px; cursor:move; line-height:1; }
   .sh-box[hidden] { display:none; }
+  .sh-pt { position:absolute; width:18px; height:18px; margin:-9px 0 0 -9px; border-radius:50%; background:#fff; border:3px solid #7a9cff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:grab; z-index:4; }
+  .sh-pt-c { background:#ffd400; border-color:#fff; }
+  .sh-pt[hidden] { display:none; }
   .sh-box span { position:absolute; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font:700 13px/1 Inter, sans-serif; color:#fff; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); }
   .sh-box .sh-x { right:-13px; top:-13px; background:#e5484d; cursor:pointer; }
   .sh-box .sh-r { left:50%; top:-36px; transform:translateX(-50%); background:#22a06b; cursor:grab; }
@@ -10157,13 +10160,14 @@ async function bkWrite(b, i) {
         const g = txGeom(L, NW, NH); if (g.pts.length < 2) return '';
         const d = g.pts.map((p, k) => (k ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
         const h = g.head ? `<polygon points="${g.head.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="${L.color}"/>` : '';
-        const selx = L.id === sel ? `<path d="${d}" fill="none" stroke="#7a9cff" stroke-width="${Math.max(2, g.sw * 2.2)}" stroke-dasharray="${g.sw * 3} ${g.sw * 3}" stroke-linecap="round" opacity=".9"/>` : '';
+        const selx = L.id === sel ? `<path d="${d}" fill="none" stroke="#7a9cff" stroke-width="${Math.max(6, g.sw * 4)}" stroke-linecap="round" stroke-linejoin="round" opacity=".35"/>` : '';
         return `<g data-shape="${L.id}">${selx}<path d="${d}" fill="none" stroke="${L.color}" stroke-width="${g.sw}" stroke-linecap="round" stroke-linejoin="round"/>${h}<path class="hit" d="${d}" fill="none" stroke="transparent" stroke-width="${Math.max(g.sw * 4, NW * 0.02)}"/></g>`;
       }).join('');
     };
     const box = m.querySelector('#txBox');
     const shapeBox = () => {
       const L = cur();
+      Object.values(ptEls).forEach(d => d.hidden = true);
       if (!L || !(L.type === 'arrow' || L.type === 'pen') || tool !== 'move') { box.hidden = true; return; }
       const g = txGeom(L, NW, NH), k = (st.clientWidth || 1) / NW;
       const xs = g.pts.map(p => p[0]).concat(g.head ? g.head.map(p => p[0]) : []), ys = g.pts.map(p => p[1]).concat(g.head ? g.head.map(p => p[1]) : []);
@@ -10171,7 +10175,39 @@ async function bkWrite(b, i) {
       box.hidden = false;
       box.style.left = Math.min(...xs) * k - pad + 'px'; box.style.top = Math.min(...ys) * k - pad + 'px';
       box.style.width = (Math.max(...xs) - Math.min(...xs)) * k + pad * 2 + 'px'; box.style.height = (Math.max(...ys) - Math.min(...ys)) * k + pad * 2 + 'px';
+      // arrows and lines: a dot on each end (move that end) and one in the middle (bend it)
+      if (L.type === 'arrow') {
+        const a = [L.p[0][0] * NW, L.p[0][1] * NH], bb = [L.p[1][0] * NW, L.p[1][1] * NH];
+        const mid = g.pts[Math.floor(g.pts.length / 2)];
+        const spots = [['0', a], ['1', bb]].concat(L.elbow ? [] : [['c', L.bend ? mid : [(a[0] + bb[0]) / 2, (a[1] + bb[1]) / 2]]]);
+        spots.forEach(([n, q]) => { const d = ptEls[n]; d.hidden = false; d.style.left = q[0] * k + 'px'; d.style.top = q[1] * k + 'px'; });
+        if (L.elbow) ptEls.c.hidden = true;
+      }
     };
+    const ptEls = {};
+    ['0', '1', 'c'].forEach(n => {
+      const d = document.createElement('span'); d.className = 'sh-pt' + (n === 'c' ? ' sh-pt-c' : ''); d.hidden = true;
+      d.title = n === 'c' ? 'Drag to bend the arrow' : 'Drag to move this end';
+      st.appendChild(d); ptEls[n] = d;
+      d.addEventListener('pointerdown', ev => {
+        const L = cur(); if (!L || L.type !== 'arrow') return;
+        ev.preventDefault(); ev.stopPropagation();
+        const mv = e2 => {
+          const f = frac(e2);
+          if (n === 'c') {
+            const a = [L.p[0][0] * NW, L.p[0][1] * NH], b2 = [L.p[1][0] * NW, L.p[1][1] * NH], q = [f[0] * NW, f[1] * NH];
+            const m2 = [(a[0] + b2[0]) / 2, (a[1] + b2[1]) / 2], dx = b2[0] - a[0], dy = b2[1] - a[1], len2 = dx * dx + dy * dy || 1;
+            const c = [m2[0] + 2 * (q[0] - m2[0]), m2[1] + 2 * (q[1] - m2[1])];
+            let bend = ((c[0] - m2[0]) * -dy + (c[1] - m2[1]) * dx) / len2;
+            if (Math.abs(bend) < 0.03) bend = 0;
+            L.bend = Math.max(-1.2, Math.min(1.2, bend));
+          } else L.p[+n] = f;
+          drawSvg(); shapeBox();
+        };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); touch(); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      });
+    });
     const shapeOp = (ev, kind) => {
       const L = cur(); if (!L) return;
       ev.preventDefault(); ev.stopPropagation();
@@ -10409,8 +10445,8 @@ async function bkWrite(b, i) {
         window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
         if (L.shape === 'ellipse') delete L.c0;
         const tiny = L.shape === 'ellipse' ? L.p.length < 10 : L.type === 'pen' ? L.p.length < 2 : Math.hypot((L.p[1][0] - L.p[0][0]) * NW, (L.p[1][1] - L.p[0][1]) * NH) < NW * 0.01;
-        if (tiny) { layers = layers.filter(l => l !== L); sel = null; }
-        touch(); draw();
+        if (tiny) layers = layers.filter(l => l !== L);
+        sel = null; touch(); draw();
       };
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     });
@@ -10456,7 +10492,8 @@ async function bkWrite(b, i) {
     m.addEventListener('pointerdown', e => {
       if (!sel) return;
       const t = e.target;
-      if (t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, button, input, label, .modal-actions')) return;
+      if (!t.isConnected || (e.composedPath && e.composedPath().some(n => n.id === 'txStage'))) return;   // (the page redraws what you tapped)
+      if (t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, .tx-cropper, button, input, label, .modal-actions')) return;
       sel = null; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); draw();
     });
     // the page grows by itself when your writing or pictures reach the bottom
