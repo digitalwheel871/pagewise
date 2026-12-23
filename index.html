@@ -10322,6 +10322,13 @@ async function bkWrite(b, i) {
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
       }));
     }
+    // tap outside the page (the dark area, or empty space in the window) → nothing chosen
+    m.addEventListener('pointerdown', e => {
+      if (!sel) return;
+      const t = e.target;
+      if (t.closest('#txStage, .tx-bar, .pg-bar, .tx-pick, button, input, label, .modal-actions')) return;
+      sel = null; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); draw();
+    });
     const withSel = f => { const L = cur(); if (L) { f(L); touch(); draw(); } };
     img.addEventListener('load', () => { NW = img.naturalWidth || 1000; NH = img.naturalHeight || 1000; draw(); });
     fillRows();
