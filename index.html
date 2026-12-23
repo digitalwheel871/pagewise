@@ -9680,7 +9680,7 @@ async function bkPdfOf(b, list) {
       await new Promise(z => setTimeout(z, 30));
       const r = await fetch(bkUrl(b.imgs[list[k]].a)); if (!r.ok) throw new Error('Could not open a picture');
       const im = await bkImgEl(URL.createObjectURL(await r.blob()));
-      const c = b.clear !== false ? bkEnhance(im) : await bkRenderPage(b, list[k]);
+      const c = bkWantsClear(b, list[k]) ? bkEnhance(im) : await bkRenderPage(b, list[k]);
       const jb = await new Promise(z => c.toBlob(z, 'image/jpeg', 0.92));
       const img = await out.embedJpg(new Uint8Array(await jb.arrayBuffer()));
       let w = CW, h = img.height * CW / img.width;
@@ -9697,7 +9697,7 @@ async function bkPdfOf(b, list) {
       const r = await fetch(bkUrl(b.imgs[list[k]].a)); if (!r.ok) throw new Error('Could not open a picture');
       let blob = await r.blob(), bytes = new Uint8Array(await blob.arrayBuffer()), img;
       const isPng = bytes[0] === 0x89 && bytes[1] === 0x50, isJpg = bytes[0] === 0xff && bytes[1] === 0xd8;
-      if (b.clear !== false) {
+      if (bkWantsClear(b, list[k])) {
         const im = await bkImgEl(URL.createObjectURL(blob));
         const c = bkEnhance(im); blob = await new Promise(z => c.toBlob(z, 'image/jpeg', 0.92)); bytes = new Uint8Array(await blob.arrayBuffer());
         img = await out.embedJpg(bytes);
@@ -9724,16 +9724,18 @@ async function bkPdfOf(b, list) {
 // 📋 copy one picture, full quality (with Clearer when it is on) — then Ctrl+V in WhatsApp
 function bkCopyPic(i, btn) {
   const b = books.find(x => x.id === bkOpenId); if (!b || !b.imgs[i]) return;
-  const png = (async () => { let c = await bkRenderPage(b, i); if (b.clear !== false) c = bkEnhance(c); return new Promise(r => c.toBlob(r, 'image/png')); })();
+  const png = (async () => { let c = await bkRenderPage(b, i); if (bkWantsClear(b, i)) c = bkEnhance(c); return new Promise(r => c.toBlob(r, 'image/png')); })();
   if (btn) btn.textContent = '…';
   navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
     .then(() => { toast('Copied ✓ — now press Ctrl+V in WhatsApp'); if (btn) { btn.textContent = '✓ Copied'; btn.classList.add('done'); setTimeout(() => { btn.textContent = '📋 Copy'; btn.classList.remove('done'); }, 1800); } })
     .catch(() => { toast('Your browser did not allow copying the picture'); if (btn) btn.textContent = '📋 Copy'; });
 }
+// Clearer applies unless the picture was already made clearer in “Write on it”
+function bkWantsClear(b, i) { return b.clear !== false && !(b.imgs && b.imgs[i] && b.imgs[i].enh); }
 async function bkImageOf(b, i) {
   if (b.kind === 'images') {
     const r = await fetch(bkUrl(b.imgs[i].a));
-    if (r.ok) { const bl = await r.blob(); if (b.clear === false) return bl; const im = await bkImgEl(URL.createObjectURL(bl)); return new Promise(z => bkEnhance(im).toBlob(z, 'image/jpeg', 0.93)); }
+    if (r.ok) { const bl = await r.blob(); if (!bkWantsClear(b, i)) return bl; const im = await bkImgEl(URL.createObjectURL(bl)); return new Promise(z => bkEnhance(im).toBlob(z, 'image/jpeg', 0.93)); }
   }
   const c = await bkRenderPage(b, i, 1700);
   return new Promise(r => c.toBlob(r, 'image/jpeg', 0.93));
@@ -9832,7 +9834,7 @@ async function bkAct(kind) {
     } else if (kind === 'copy') {
       bkProgress(0.5, 'Copying the page…');
       let c = await bkRenderPage(b, list[0], b.kind === 'images' ? null : 1700);
-      if (b.kind === 'images' && b.clear !== false) c = bkEnhance(c);
+      if (b.kind === 'images' && bkWantsClear(b, list[0])) c = bkEnhance(c);
       const png = await new Promise(r => c.toBlob(r, 'image/png'));
       bkProgress();
       try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]); toast('Page copied — paste it in WhatsApp with Ctrl+V ✓'); }
@@ -9908,6 +9910,7 @@ async function bkWrite(b, i) {
     <div class="tx-bar">
       <button class="btn-yellow" id="txAdd">＋ Text</button>
       <button class="btn-soft" id="txUndo" title="Undo (Ctrl+Z)">↶ Undo</button>
+      <button class="btn-soft" id="txClear" title="Make this picture clearer (sharper and whiter)">✨ Clearer</button>
       <button class="btn-soft on" data-txt="move" title="Move and choose">✋ Move</button>
       <button class="btn-soft" data-txt="arrow" title="Draw a straight arrow: press and drag">↗ Arrow</button>
       <button class="btn-soft" data-txt="curve" title="Draw a curved arrow: press and drag">↷ Curved</button>
@@ -9935,8 +9938,16 @@ async function bkWrite(b, i) {
     document.getElementById('modal').classList.add('wide', 'big');
     const st = m.querySelector('#txStage'), img = m.querySelector('#txImg'), svg = m.querySelector('#txSvg'), hint = m.querySelector('#txHint');
     // the picture as it will be used: with “Clearer” on, the dark side bars are cut first, so you write on what will really show
-    const baseCanvas = (async () => { const im = await bkImgEl(bkUrl(base)); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0); return b.clear !== false ? bkTrimDark(c) : c; })();
-    baseCanvas.then(c => { img.src = c.toDataURL('image/png'); }).catch(() => { img.src = bkUrl(base); });
+    let clr = !!pic.enh;
+    const rawCanvas = (async () => { const im = await bkImgEl(bkUrl(base)); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0); return c; })();
+    let baseCanvas;
+    const makeBase = () => {
+      baseCanvas = rawCanvas.then(c => clr ? bkEnhance(c) : (b.clear !== false ? bkTrimDark(c) : c));
+      baseCanvas.then(c => { img.src = c.toDataURL('image/png'); }).catch(() => { img.src = bkUrl(base); });
+      const bt = m.querySelector('#txClear'); bt.classList.toggle('on', clr); bt.textContent = clr ? '✨ Clearer: on' : '✨ Clearer';
+    };
+    makeBase();
+    m.querySelector('#txClear').addEventListener('click', () => { clr = !clr; makeBase(); toast(clr ? 'Clearer ✓ — Save to keep it' : 'Back to the original picture'); });
     const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
     const cur = () => layers.find(l => l.id === sel);
     const paintBar = () => {
@@ -10146,10 +10157,11 @@ async function bkWrite(b, i) {
         layers.forEach(L => txDraw(ctx, L, W, H));
         const blob = await new Promise(r => c.toBlob(r, 'image/png'));
         const prev = pic.a;
-        if (layers.length) {
-          const up = await assets.upload(blob, upName(`${b.name} - picture ${i + 1} (with text).png`)); bkUrlCache[up.id] = up.url;
+        if (layers.length || clr) {
+          const up = await assets.upload(blob, upName(`${b.name} - picture ${i + 1}${layers.length ? ' (with text)' : ' (clear)'}.png`)); bkUrlCache[up.id] = up.url;
           pic.orig = base; pic.a = up.id; pic.layers = layers; pic.size = blob.size;
         } else { pic.a = base; delete pic.orig; delete pic.layers; }
+        if (clr) pic.enh = true; else delete pic.enh;
         delete txDrafts[dkey]; txKeep();
         bkSyncImg(b); save(); closeModal(); bkRender(); toast('Saved ✓');
         if (prev !== base && prev !== pic.a) { try { await assets.delete(prev); } catch (e) {} }
@@ -10165,7 +10177,7 @@ async function bkZoom(i) {
     const box = document.querySelector('#bkZoomImg'); if (!box) return;
     box.innerHTML = '<div class="layer-hint" style="padding:40px; text-align:center;">Loading…</div>';
     try {
-      let c = await bkRenderPage(b, i, b.kind === 'images' ? null : Math.min(1100, Math.round(window.innerWidth * 0.86))); if (b.kind === 'images' && b.clear !== false) c = bkEnhance(c);
+      let c = await bkRenderPage(b, i, b.kind === 'images' ? null : Math.min(1100, Math.round(window.innerWidth * 0.86))); if (b.kind === 'images' && bkWantsClear(b, i)) c = bkEnhance(c);
       if (b.kind === 'images') {
         // a real picture you can drag straight into WhatsApp, a chat or a folder
         const bl = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.93));
