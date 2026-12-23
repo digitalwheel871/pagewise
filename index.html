@@ -966,6 +966,9 @@
   /* Settings as a side column (like Canva) on wide screens — laptop, iPad, tablet */
   /* Settings panel floats on the right at every width; on narrow windows (e.g. Ask Claude open) it overlays instead of pushing the page down */
   body.side-set .edit-tools:not([hidden]) { position: fixed; right: 12px; left: auto; top: 70px; bottom: 12px; width: min(272px, calc(100vw - 60px)); overflow-y: auto; z-index: 60; background: #fff; border-radius: 14px; padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
+  .et-x { display:none; }
+  body.side-set .edit-tools .et-x { display:flex; align-items:center; justify-content:center; position:sticky; top:0; margin:-4px -4px 6px auto; width:30px; height:30px; border-radius:50%; border:0; background:#ece9df; color:#3a3830; font:700 15px/1 Inter, sans-serif; cursor:pointer; z-index:2; }
+  body.side-set .edit-tools .et-x:hover { background:#e07a6a; color:#fff; }
   body.side-set .edit-tools .toolbar { border: 0; padding: 0 0 10px; margin: 0 0 10px; border-bottom: 1px solid #eeece4; border-radius: 0; }
   body.side-set .edit-tools .toolbar .tool-btn { flex: 1 1 calc(50% - 6px); padding: 7px 8px; }
   body.side-set .edit-tools .toolbar > span, body.side-set .edit-tools .toolbar > div { flex-basis: 100%; }
@@ -3489,7 +3492,7 @@ document.getElementById('nbSetBtn')?.addEventListener('click', () => { const t =
 document.addEventListener('pointerdown', e => {
   if (typeof settingsOpen === 'undefined' || !settingsOpen || !document.body.classList.contains('on-nb')) return;
   const t = e.target; if (!t || !t.matches) return;
-  if (!t.matches('html, body, .app-body, .wrap, #viewApp, #notebookMode, #nbEditor, #pageArea, .nb-head, .nb-title-row, .nav, .nav-left, .nav-mid, .global-bar')) return;
+  if (!t.matches('html, body, .app-body, .wrap, #viewApp, #notebookMode, #nbEditor, #pageArea, .canvas-wrap, .nb-head, .nb-title-row, .nav, .nav-left, .nav-mid, .global-bar')) return;
   const b = document.getElementById('setToggle'); if (b) b.click();
 });
 function zoomFit() {
@@ -3769,6 +3772,7 @@ function renderInner() {
   pageArea.innerHTML = `
     <button class="set-toggle ${settingsOpen ? 'on' : ''}" id="setToggle">⚙ Settings ${settingsOpen ? '▴' : '▾'}</button>
     <div class="edit-tools" id="editTools" ${settingsOpen ? '' : 'hidden'}>
+    <button class="et-x" id="etClose" title="Close settings" aria-label="Close settings">✕</button>
     <div class="toolbar">
       <button class="tool-btn" data-add="text">+ Text</button>
       <button class="tool-btn" data-add="line">+ Line</button>
@@ -3827,6 +3831,7 @@ function renderInner() {
   renderStrip();
   renderSplit();
   { const et = document.getElementById('editTools'); if (et && sideKeep) { et.scrollTop = sideKeep; requestAnimationFrame(() => { et.scrollTop = sideKeep; }); } }
+  document.getElementById('etClose').addEventListener('click', () => document.getElementById('setToggle').click());
   document.getElementById('setToggle').addEventListener('click', () => {
     settingsOpen = !settingsOpen;
     try { localStorage.setItem('pw-settings', settingsOpen ? '1' : '0'); } catch (e) {}
