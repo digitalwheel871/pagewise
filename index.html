@@ -1418,7 +1418,10 @@
   .sel-frame .sf-edge.r { top: 0; bottom: 0; right: -5px; width: 8px; }
   .scope-seg button[data-layer] { display: inline-flex; align-items: center; gap: 4px; }
   .el-wrap.selected .el-chrome { display: flex; }
-  .el-chrome { display: none; position: absolute; top: -22px; left: 0; gap: 4px; }
+  .el-chrome { display: none; position: absolute; top: -34px; right: -2px; gap: 6px; z-index: 45; }
+  .chrome-btn.chrome-dup, .chrome-btn.chrome-del { width: 24px; height: 24px; padding: 0; border-radius: 50%; font: 700 12px/24px Inter, sans-serif; text-align: center; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  .chrome-btn.chrome-dup { background: #3d3591; }
+  .chrome-btn.chrome-del { background: #e5484d; }
   .chrome-btn { font-size: 10px; background: #2c2c2a; color: #fff; border: none; border-radius: 4px; padding: 2px 6px; cursor: pointer; }
   .drag-handle { cursor: grab; touch-action: none; }
   .drag-handle:active { cursor: grabbing; }
@@ -4252,7 +4255,7 @@ function renderElement(el) {
 }
 function renderElementRaw(el) {
   const sel = (el.id === selectedId ? 'selected' : '') + (el.underLines ? ' under-lines' : '');
-  const chrome = `<div class="el-chrome"><button class="chrome-btn drag-handle" data-drag="${el.id}">move</button><button class="chrome-btn" data-del="${el.id}">delete</button></div>`;
+  const chrome = `<div class="el-chrome"><button class="chrome-btn chrome-dup" data-dupel="${el.id}" title="Duplicate (a copy goes right under it)">⧉</button><button class="chrome-btn chrome-del" data-del="${el.id}" title="Delete">✕</button></div>`;
 
   if (el.type === 'text') {
     return `<div class="el-wrap ${sel}" data-el="${el.id}" style="left:${el.x}px; top:${el.y}px; width:${el.width}px;">
@@ -6378,7 +6381,7 @@ function attachOneElement(wrap, p) {
   if (kind === 'table' || kind === 'link' || kind === 'sound' || kind === 'fileref') {
     wrap.addEventListener('pointerdown', e => {
       wrap._pick = false;
-      if (e.button !== 0 || selectedId === wrap.dataset.el || e.target.closest('[data-drag], [data-del]')) return;
+      if (e.button !== 0 || selectedId === wrap.dataset.el || e.target.closest('[data-drag], [data-del], [data-dupel]')) return;
       wrap._pick = true; e.preventDefault();
       if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.blur();
       selectElement(wrap.dataset.el, p);
@@ -6387,7 +6390,7 @@ function attachOneElement(wrap, p) {
     wrap.addEventListener('click', e => { if (wrap._pick) { wrap._pick = false; e.preventDefault(); e.stopPropagation(); } }, true);
   }
   wrap.addEventListener('click', (e) => {
-    if (e.target.closest('[data-textedit]') || e.target.closest('[data-resize]') || e.target.closest('[data-drag]') || e.target.closest('[data-del]') || e.target.closest('[data-tblcell]') || e.target.closest('[data-labeledit]')) return;
+    if (e.target.closest('[data-textedit]') || e.target.closest('[data-resize]') || e.target.closest('[data-drag]') || e.target.closest('[data-del]') || e.target.closest('[data-dupel]') || e.target.closest('[data-tblcell]') || e.target.closest('[data-labeledit]')) return;
     selectElement(wrap.dataset.el, p);
   });
 
@@ -6568,7 +6571,21 @@ function attachOneElement(wrap, p) {
     });
   });
 
+  wrap.querySelectorAll('[data-dupel]').forEach(btn => {
+    btn.addEventListener('pointerdown', e => e.stopPropagation());
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const src = p.elements.find(x => x.id === btn.dataset.dupel); if (!src) return;
+      pushHistory();
+      const cp = JSON.parse(JSON.stringify(src)); cp.id = 'e' + Date.now() + Math.floor(Math.random() * 1000);
+      const w = document.querySelector(`[data-el="${src.id}"]`);
+      cp.y = (src.y || 0) + (w && w.offsetHeight ? w.offsetHeight : 40) + 8;
+      p.elements.splice(p.elements.indexOf(src) + 1, 0, cp);
+      selectedId = cp.id; render(); scheduleSave(); toast('Copied right under it ✓');
+    });
+  });
   wrap.querySelectorAll('[data-del]').forEach(btn => {
+    btn.addEventListener('pointerdown', e => e.stopPropagation());
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       pushHistory();
