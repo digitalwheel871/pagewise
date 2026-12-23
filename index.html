@@ -3304,7 +3304,7 @@ function newPage() {
 function newElement(type) {
   const id = 'e' + Date.now() + Math.floor(Math.random() * 1000);
   const base = { id, type, x: 30, y: 30 };
-  if (type === 'text') return { ...base, text: '', color: BASE_COLORS[0], width: 220 };
+  if (type === 'text') return { ...base, text: '', color: BASE_COLORS[0], width: 220, ...(typeof nbRtl === 'function' && nbRtl() ? { align: 'right' } : {}) };
   if (type === 'line') return { ...base, length: 200, thickness: 3, color: BASE_COLORS[0], direction: 'right', shape: 'straight', label: '' };
   if (type === 'arrow') return { ...base, length: 160, thickness: 3, color: BASE_COLORS[0], direction: 'right', shape: 'straight', label: '' };
   if (type === 'box') return { ...base, width: 180, height: 100, thickness: 2, color: BASE_COLORS[0], fillColor: 'transparent' };
@@ -6617,7 +6617,16 @@ function nbRtl() { const nb = activeNotebook(); return !!(nb && nb.dir === 'rtl'
 function nbStartX(w) { const c = document.getElementById('canvas'); const W = c ? c.clientWidth : 760; return Math.max(0, Math.round(W - (w || 160) - 30)); }
 document.getElementById('nbDirSeg').addEventListener('click', e => {
   const b = e.target.closest('[data-nbdir]'); const nb = activeNotebook(); if (!b || !nb) return;
+  pushHistory();
   if (b.dataset.nbdir === 'rtl') nb.dir = 'rtl'; else delete nb.dir;
+  // the writing already there follows too
+  const W = (document.getElementById('canvas') || {}).clientWidth || 760;
+  nb.pages.forEach(pg => pg.elements.forEach(el => {
+    if (el.type !== 'text') return;
+    const w = el.width || 220, mirror = Math.max(0, Math.round(W - (el.x || 0) - w));
+    if (nb.dir === 'rtl') { if (!el.align || el.align === 'left') { el.align = 'right'; if ((el.x || 0) + w / 2 < W / 2) el.x = mirror; } }
+    else if (el.align === 'right') { delete el.align; if ((el.x || 0) + w / 2 > W / 2) el.x = mirror; }
+  }));
   save(); render(); toast(nb.dir === 'rtl' ? 'New writing and pictures start from the right' : 'New writing and pictures start from the left');
 });
 document.getElementById('docSaveBtn').addEventListener('click', () => {
