@@ -1098,7 +1098,13 @@
   .tx-stage img { display:block; max-width:min(1000px, 86vw); max-height:64vh; width:auto; height:auto; pointer-events:none; }
   .tx-layer { position:absolute; line-height:1.25; white-space:pre-wrap; cursor:move; padding:.15em .35em; border-radius:.25em; border:1.5px dashed transparent; min-width:1em; font-family:Inter, 'Segoe UI', Tahoma, sans-serif; }
   .tx-layer.sel { border-color:#7a9cff; }
-  .tx-layer .tx-t { outline:none; cursor:text; display:inline-block; min-width:.5em; }
+  .tx-layer .tx-t { outline:none; cursor:text; display:inline-block; min-width:.5em; unicode-bidi:plaintext; text-align:start; }
+  .tx-layer .tx-t:empty::before { content:attr(data-ph); opacity:.55; }
+  .tx-svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  .tx-svg .hit { pointer-events:stroke; cursor:move; }
+  .tx-svg path, .tx-svg polygon { pointer-events:none; } .tx-svg .hit { pointer-events:stroke; }
+  .tx-stage.drawing, .tx-stage.drawing .tx-svg .hit { cursor:crosshair; }
+  .modal-sticky { display:none; }
   .tx-layer .tx-h { position:absolute; right:-9px; bottom:-9px; width:16px; height:16px; border-radius:50%; background:#7a9cff; border:2px solid #fff; cursor:nwse-resize; display:none; }
   .tx-layer.sel .tx-h { display:block; }
   .bk-zoom-img { max-height: 70vh; overflow: auto; background: #fff; border-radius: 8px; text-align: center; }
@@ -2165,7 +2171,10 @@ function openModal(html, onReady) {
   if (onReady) onReady(document.getElementById('modal'));
 }
 function closeModal() { document.getElementById('modalBack').classList.remove('open'); }
-document.getElementById('modalBack').addEventListener('click', e => { if (e.target.id === 'modalBack') closeModal(); });
+// clicking outside closes a window — but only a real click outside (not a drag that ended there), and never the picture editor
+let modalDownOut = false;
+document.getElementById('modalBack').addEventListener('pointerdown', e => { modalDownOut = e.target.id === 'modalBack'; });
+document.getElementById('modalBack').addEventListener('click', e => { if (e.target.id === 'modalBack' && modalDownOut && !document.querySelector('#modal .modal-sticky')) closeModal(); modalDownOut = false; });
 
 // =====================================================================
 //  Storage: Claude account (db) when available, this device otherwise
@@ -3090,7 +3099,7 @@ document.getElementById('backBtn').addEventListener('click', () => {
 document.addEventListener('keydown', e => {
   const tag = (e.target.tagName || '').toLowerCase();
   const editable = e.target.isContentEditable || tag === 'input' || tag === 'textarea';
-  if (e.key === 'Escape') { closeModal(); closeDrawer(); closeCust(); }
+  if (e.key === 'Escape') { if (!document.querySelector('#modalBack.open #modal .modal-sticky')) closeModal(); closeDrawer(); closeCust(); }
   if (editable) return;
   const onHome = document.getElementById('viewHome').classList.contains('active');
   if (onHome && e.key === '/') { e.preventDefault(); searchInput.focus(); }
@@ -9809,9 +9818,12 @@ async function bkAct(kind) {
   finally { bkBusy = false; bkProgress(); }
 }
 // ---------- look closer at one page (and give it its book page number) ----------
-// ---------- ✏️ Write on a picture (like Canva / Snap) ----------
+// ---------- ✏️ Write on a picture (like Canva / Snap): text, arrows, drawing ----------
 const TX_COLORS = ['#ffffff', '#111111', '#ffd400', '#ff3b30', '#2f7bff', '#22c55e', '#a855f7', '#ff8a00'];
+const txDrafts = (() => { try { return JSON.parse(sessionStorage.getItem('pw-tx-drafts') || '{}'); } catch (e) { return {}; } })();
+const txKeep = () => { try { sessionStorage.setItem('pw-tx-drafts', JSON.stringify(txDrafts)); } catch (e) {} };
 function txDraw(ctx, L, W, H) {
+  if (L.type === 'arrow' || L.type === 'pen') return txDrawShape(ctx, L, W, H);
   const fs = Math.max(6, L.fs * W), pad = fs * 0.35;
   ctx.save();
   ctx.font = `${L.bold ? 700 : 500} ${fs}px Inter, 'Segoe UI', Tahoma, sans-serif`;
@@ -9823,72 +9835,125 @@ function txDraw(ctx, L, W, H) {
   const x = L.x * W, y = L.y * H;
   if (L.style === 'box') { ctx.fillStyle = L.bg || '#000'; const r = fs * 0.25; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); ctx.fill(); }
   lines.forEach((t, k) => {
-    const tw = ctx.measureText(t).width, tx = rtl ? x + w - pad : x + pad, ty = y + pad * 0.3 + k * lh + fs * 0.08;
+    const tx = rtl ? x + w - pad : x + pad, ty = y + pad * 0.3 + k * lh + fs * 0.08;
     ctx.textAlign = rtl ? 'right' : 'left';
     if (L.style === 'outline') { ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.16; ctx.strokeStyle = L.bg || '#000'; ctx.strokeText(t, tx, ty); }
     ctx.fillStyle = L.color; ctx.fillText(t, tx, ty);
   });
   ctx.restore();
 }
+// shape geometry, in picture pixels
+function txGeom(L, W, H) {
+  const P = ([x, y]) => [x * W, y * H];
+  let pts, tail;
+  if (L.type === 'arrow') {
+    const a = P(L.p[0]), b = P(L.p[1]);
+    if (L.bend) {
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1];
+      const c = [mx - dy * L.bend, my + dx * L.bend];
+      pts = []; for (let k = 0; k <= 24; k++) { const t = k / 24; pts.push([(1 - t) * (1 - t) * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) * (1 - t) * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]]); }
+    } else pts = [a, b];
+  } else pts = L.p.map(P);
+  const sw = Math.max(1, L.w * W);
+  // arrow head direction: from a point a bit back along the line
+  let back = pts[pts.length - 1], need = sw * 4;
+  for (let k = pts.length - 2; k >= 0; k--) { back = pts[k]; if (Math.hypot(pts[pts.length - 1][0] - back[0], pts[pts.length - 1][1] - back[1]) >= need) break; }
+  const end = pts[pts.length - 1], ang = Math.atan2(end[1] - back[1], end[0] - back[0]), hl = Math.max(sw * 4.5, W * 0.012);
+  const head = L.head === false ? null : [[end[0] + Math.cos(ang) * hl * 0.15, end[1] + Math.sin(ang) * hl * 0.15], [end[0] - Math.cos(ang - 0.45) * hl, end[1] - Math.sin(ang - 0.45) * hl], [end[0] - Math.cos(ang + 0.45) * hl, end[1] - Math.sin(ang + 0.45) * hl]];
+  return { pts, sw, head };
+}
+function txDrawShape(ctx, L, W, H) {
+  const g = txGeom(L, W, H); if (g.pts.length < 2) return;
+  ctx.save(); ctx.strokeStyle = ctx.fillStyle = L.color; ctx.lineWidth = g.sw; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); g.pts.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+  if (g.head) { ctx.beginPath(); ctx.moveTo(...g.head[0]); ctx.lineTo(...g.head[1]); ctx.lineTo(...g.head[2]); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+}
 async function bkWrite(b, i) {
   const pic = b.imgs[i]; if (!pic) return;
-  const base = pic.orig || pic.a;
-  let layers = JSON.parse(JSON.stringify(pic.layers || []));
-  let sel = null, color = '#ffffff', bg = '#000000', style = 'box', bold = true;
+  const base = pic.orig || pic.a, dkey = b.id + ':' + base;
+  let layers = JSON.parse(JSON.stringify(txDrafts[dkey] || pic.layers || []));
+  let sel = null, color = '#ffffff', bg = '#000000', style = 'box', bold = true, tool = 'move', NW = 1000, NH = 1000;
+  const touch = () => { txDrafts[dkey] = layers; txKeep(); };
   closeModal();
-  openModal(`<div class="modal-wide-mark"></div>
+  openModal(`<div class="modal-wide-mark"></div><div class="modal-sticky"></div>
     <h2 style="margin:0 0 8px;">✏️ Write on the picture</h2>
     <div class="tx-bar">
-      <button class="btn-yellow" id="txAdd">＋ Text</button><span class="sep"></span>
-      <span class="layer-hint">Text</span>${TX_COLORS.map(c => `<button class="sw" data-txc="${c}" style="background:${c}"></button>`).join('')}<span class="sep"></span>
+      <button class="btn-yellow" id="txAdd">＋ Text</button>
+      <button class="btn-soft on" data-txt="move" title="Move and choose">✋ Move</button>
+      <button class="btn-soft" data-txt="arrow" title="Draw a straight arrow: press and drag">↗ Arrow</button>
+      <button class="btn-soft" data-txt="curve" title="Draw a curved arrow: press and drag">↷ Curved</button>
+      <button class="btn-soft" data-txt="curve2" title="Curved the other way">↶</button>
+      <button class="btn-soft" data-txt="pen" title="Draw by hand">✎ Draw</button>
+      <button class="btn-soft" data-txt="penarrow" title="Draw by hand, ending with an arrow head">✎➝ Hand arrow</button>
+      <span class="sep"></span>
+      <span class="layer-hint">Color</span>${TX_COLORS.map(c => `<button class="sw" data-txc="${c}" style="background:${c}"></button>`).join('')}
+    </div>
+    <div class="tx-bar">
       <button class="btn-soft" data-txs="plain" title="Just the text">Aa</button>
       <button class="btn-soft" data-txs="box" title="Text on a board">▭ Board</button>
       <button class="btn-soft" data-txs="outline" title="Text with an outline">◌ Outline</button>
       <span class="layer-hint">Board</span>${TX_COLORS.map(c => `<button class="sw" data-txb="${c}" style="background:${c}"></button>`).join('')}<span class="sep"></span>
       <button class="btn-soft" id="txBold"><b>B</b></button>
-      <button class="btn-soft" id="txSmall" title="Smaller">A−</button><button class="btn-soft" id="txBig" title="Bigger">A+</button>
-      <button class="btn-soft" id="txDel" style="color:#f0a49a;">🗑</button>
+      <button class="btn-soft" id="txSmall" title="Smaller / thinner">A−</button><button class="btn-soft" id="txBig" title="Bigger / thicker">A+</button>
+      <button class="btn-soft" id="txDel" style="color:#f0a49a;" title="Delete what is chosen">🗑</button>
     </div>
-    <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""></div></div>
-    <p class="layer-hint" style="margin:8px 0 0;">Tap <b>＋ Text</b>, type, then drag it where you want. Drag the blue dot to make it bigger or smaller.</p>
-    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="txSave">Save</button></div>`, m => {
+    <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""><svg id="txSvg" class="tx-svg"></svg></div></div>
+    <p class="layer-hint" id="txHint" style="margin:8px 0 0;">Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize.</p>
+    <div class="modal-actions"><button class="btn-soft" id="txCancel">Cancel</button><button class="btn-yellow" id="txSave">Save</button></div>`, m => {
     document.getElementById('modal').classList.add('wide', 'big');
-    const st = m.querySelector('#txStage'), img = m.querySelector('#txImg');
-    img.src = bkUrl(base);
+    const st = m.querySelector('#txStage'), img = m.querySelector('#txImg'), svg = m.querySelector('#txSvg'), hint = m.querySelector('#txHint');
+    // the picture as it will be used: with “Clearer” on, the dark side bars are cut first, so you write on what will really show
+    const baseCanvas = (async () => { const im = await bkImgEl(bkUrl(base)); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0); return b.clear !== false ? bkTrimDark(c) : c; })();
+    baseCanvas.then(c => { img.src = c.toDataURL('image/png'); }).catch(() => { img.src = bkUrl(base); });
+    const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
+    const cur = () => layers.find(l => l.id === sel);
     const paintBar = () => {
-      const L = layers.find(l => l.id === sel);
-      const cur = L || { color, bg, style, bold };
-      m.querySelectorAll('[data-txc]').forEach(x => x.classList.toggle('on', x.dataset.txc === cur.color));
-      m.querySelectorAll('[data-txb]').forEach(x => x.classList.toggle('on', x.dataset.txb === cur.bg));
-      m.querySelectorAll('[data-txs]').forEach(x => x.classList.toggle('on', x.dataset.txs === cur.style));
-      m.querySelector('#txBold').classList.toggle('on', !!cur.bold);
+      const L = cur(), c = L || { color, bg, style, bold };
+      m.querySelectorAll('[data-txc]').forEach(x => x.classList.toggle('on', x.dataset.txc === c.color));
+      m.querySelectorAll('[data-txb]').forEach(x => x.classList.toggle('on', x.dataset.txb === c.bg));
+      m.querySelectorAll('[data-txs]').forEach(x => x.classList.toggle('on', x.dataset.txs === c.style));
+      m.querySelectorAll('[data-txt]').forEach(x => x.classList.toggle('on', x.dataset.txt === tool));
+      m.querySelector('#txBold').classList.toggle('on', !!c.bold);
+      hint.innerHTML = HINTS[tool];
+      st.classList.toggle('drawing', tool !== 'move');
     };
     const styleEl = (el, L) => {
       const W = st.clientWidth || 1, H = st.clientHeight || 1;
       el.style.left = L.x * W + 'px'; el.style.top = L.y * H + 'px';
       el.style.fontSize = Math.max(6, L.fs * W) + 'px'; el.style.color = L.color; el.style.fontWeight = L.bold ? 700 : 500;
       el.style.background = L.style === 'box' ? L.bg : 'transparent';
-      el.style.webkitTextStroke = ''; el.style.textShadow = L.style === 'outline' ? [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0]].map(([a, c]) => `${a * 0.06}em ${c * 0.06}em 0 ${L.bg}`).join(',') : 'none';
+      el.style.textShadow = L.style === 'outline' ? [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0]].map(([a, c]) => `${a * 0.06}em ${c * 0.06}em 0 ${L.bg}`).join(',') : 'none';
       el.classList.toggle('sel', L.id === sel);
+    };
+    const drawSvg = () => {
+      svg.setAttribute('viewBox', `0 0 ${NW} ${NH}`);
+      svg.innerHTML = layers.filter(l => l.type === 'arrow' || l.type === 'pen').map(L => {
+        const g = txGeom(L, NW, NH); if (g.pts.length < 2) return '';
+        const d = g.pts.map((p, k) => (k ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+        const h = g.head ? `<polygon points="${g.head.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="${L.color}"/>` : '';
+        const selx = L.id === sel ? `<path d="${d}" fill="none" stroke="#7a9cff" stroke-width="${Math.max(2, g.sw * 2.2)}" stroke-dasharray="${g.sw * 3} ${g.sw * 3}" stroke-linecap="round" opacity=".9"/>` : '';
+        return `<g data-shape="${L.id}">${selx}<path d="${d}" fill="none" stroke="${L.color}" stroke-width="${g.sw}" stroke-linecap="round" stroke-linejoin="round"/>${h}<path class="hit" d="${d}" fill="none" stroke="transparent" stroke-width="${Math.max(g.sw * 4, NW * 0.02)}"/></g>`;
+      }).join('');
     };
     const draw = () => {
       st.querySelectorAll('.tx-layer').forEach(e => { if (!layers.some(l => l.id === e.dataset.id)) e.remove(); });
-      layers.forEach(L => {
+      layers.filter(l => !l.type || l.type === 'text').forEach(L => {
         let el = st.querySelector(`.tx-layer[data-id="${L.id}"]`);
         if (!el) {
-          el = document.createElement('div'); el.className = 'tx-layer'; el.dataset.id = L.id; el.dir = 'auto';
-          el.innerHTML = '<span class="tx-t" contenteditable="true" spellcheck="false"></span><span class="tx-h"></span>';
+          el = document.createElement('div'); el.className = 'tx-layer'; el.dataset.id = L.id;
+          el.innerHTML = '<span class="tx-t" contenteditable="true" spellcheck="false" dir="auto" data-ph="Write here"></span><span class="tx-h"></span>';
           el.querySelector('.tx-t').textContent = L.t; st.appendChild(el);
-          el.querySelector('.tx-t').addEventListener('input', ev => { L.t = ev.target.innerText.replace(/\n$/, ''); });
+          el.querySelector('.tx-t').addEventListener('input', ev => { L.t = ev.target.innerText.replace(/\n$/, ''); if (!L.t) ev.target.innerHTML = ''; touch(); });
           bindLayer(el, L);
         }
         styleEl(el, L);
       });
-      paintBar();
+      drawSvg(); paintBar();
     };
     const bindLayer = (el, L) => {
       el.addEventListener('pointerdown', ev => {
-        if (ev.target.classList.contains('tx-h')) return;
+        if (ev.target.classList.contains('tx-h') || tool !== 'move') return;
         sel = L.id; draw();
         const sx = ev.clientX, sy = ev.clientY, ox = L.x, oy = L.y, W = st.clientWidth, H = st.clientHeight; let moved = false;
         const mv = e2 => {
@@ -9898,44 +9963,86 @@ async function bkWrite(b, i) {
           e2.preventDefault();
           L.x = Math.min(0.98, Math.max(-0.3, ox + dx / W)); L.y = Math.min(0.98, Math.max(-0.05, oy + dy / H)); styleEl(el, L);
         };
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (!moved && !ev.target.closest('.tx-t')) { const t = el.querySelector('.tx-t'); t.focus(); } };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) touch(); else if (!ev.target.closest('.tx-t')) el.querySelector('.tx-t').focus(); };
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
         if (!ev.target.closest('.tx-t')) ev.preventDefault();
       });
       el.querySelector('.tx-h').addEventListener('pointerdown', ev => {
         ev.preventDefault(); ev.stopPropagation(); sel = L.id; draw();
-        const sx = ev.clientX, sy = ev.clientY, of = L.fs, W = st.clientWidth, h0 = el.offsetHeight || 1;
+        const sx = ev.clientX, sy = ev.clientY, of = L.fs, h0 = el.offsetHeight || 1;
         const mv = e2 => { const d = ((e2.clientX - sx) + (e2.clientY - sy)) / 2; L.fs = Math.min(0.5, Math.max(0.01, of * (1 + d / h0))); styleEl(el, L); };
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); touch(); };
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
       });
     };
-    const withSel = f => { const L = layers.find(l => l.id === sel); if (L) { f(L); draw(); } };
-    img.addEventListener('load', draw);
+    const frac = e => { const r = st.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+    // drawing arrows / pen, and choosing+moving shapes
+    st.addEventListener('pointerdown', e => {
+      if (e.target.closest('.tx-layer')) return;
+      if (tool === 'move') {
+        const g = e.target.closest && e.target.closest('[data-shape]');
+        if (!g) { sel = null; document.activeElement && document.activeElement.blur && document.activeElement.blur(); draw(); return; }
+        e.preventDefault(); sel = g.dataset.shape; const L = cur(); draw();
+        const s0 = frac(e), p0 = JSON.parse(JSON.stringify(L.p)); let moved = false;
+        const mv = e2 => { const f = frac(e2), dx = f[0] - s0[0], dy = f[1] - s0[1]; if (Math.abs(dx) + Math.abs(dy) > 0.002) moved = true; L.p = p0.map(([x, y]) => [x + dx, y + dy]); drawSvg(); };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) touch(); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+        return;
+      }
+      e.preventDefault();
+      const start = frac(e), w = (tool === 'pen' || tool === 'penarrow') ? 0.004 : 0.0045;
+      const L = tool.startsWith('pen')
+        ? { id: 's' + Date.now(), type: 'pen', p: [start], color, w, head: tool === 'penarrow' }
+        : { id: 's' + Date.now(), type: 'arrow', p: [start, start], color, w, bend: tool === 'curve' ? 0.25 : tool === 'curve2' ? -0.25 : 0, head: true };
+      layers.push(L); sel = L.id;
+      const mv = e2 => {
+        const f = frac(e2);
+        if (L.type === 'pen') { const q = L.p[L.p.length - 1]; if (Math.hypot((f[0] - q[0]) * NW, (f[1] - q[1]) * NH) > NW * 0.003) L.p.push(f); }
+        else L.p[1] = f;
+        drawSvg();
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+        const tiny = L.type === 'pen' ? L.p.length < 2 : Math.hypot((L.p[1][0] - L.p[0][0]) * NW, (L.p[1][1] - L.p[0][1]) * NH) < NW * 0.01;
+        if (tiny) { layers = layers.filter(l => l !== L); sel = null; }
+        touch(); draw();
+      };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+    });
+    const withSel = f => { const L = cur(); if (L) { f(L); touch(); draw(); } };
+    img.addEventListener('load', () => { NW = img.naturalWidth || 1000; NH = img.naturalHeight || 1000; draw(); });
     new ResizeObserver(draw).observe(st);
-    st.addEventListener('pointerdown', e => { if (e.target === st || e.target === img) { sel = null; draw(); } });
+    m.querySelectorAll('[data-txt]').forEach(x => x.addEventListener('click', () => { tool = x.dataset.txt; if (tool !== 'move') sel = null; draw(); }));
     m.querySelector('#txAdd').addEventListener('click', () => {
-      const L = { id: 't' + Date.now(), t: 'اكتب هنا', x: 0.1, y: 0.1 + 0.08 * (layers.length % 8), fs: 0.06, color, bg, style, bold };
-      layers.push(L); sel = L.id; draw();
-      const t = st.querySelector(`.tx-layer[data-id="${L.id}"] .tx-t`); t.focus(); document.getSelection().selectAllChildren(t);
+      tool = 'move';
+      const L = { id: 't' + Date.now(), type: 'text', t: '', x: 0.1, y: 0.1 + 0.08 * (layers.length % 8), fs: 0.06, color, bg, style, bold };
+      layers.push(L); sel = L.id; draw(); touch();
+      st.querySelector(`.tx-layer[data-id="${L.id}"] .tx-t`).focus();
     });
     m.querySelectorAll('[data-txc]').forEach(x => x.addEventListener('click', () => { color = x.dataset.txc; withSel(L => L.color = color); paintBar(); }));
-    m.querySelectorAll('[data-txb]').forEach(x => x.addEventListener('click', () => { bg = x.dataset.txb; withSel(L => { L.bg = bg; if (L.style === 'plain') L.style = 'box'; }); if (style === 'plain') style = 'box'; paintBar(); }));
-    m.querySelectorAll('[data-txs]').forEach(x => x.addEventListener('click', () => { style = x.dataset.txs; withSel(L => L.style = style); paintBar(); }));
+    m.querySelectorAll('[data-txb]').forEach(x => x.addEventListener('click', () => { bg = x.dataset.txb; withSel(L => { if (L.type && L.type !== 'text') return; L.bg = bg; if (L.style === 'plain') L.style = 'box'; }); if (style === 'plain') style = 'box'; paintBar(); }));
+    m.querySelectorAll('[data-txs]').forEach(x => x.addEventListener('click', () => { style = x.dataset.txs; withSel(L => { if (!L.type || L.type === 'text') L.style = style; }); paintBar(); }));
     m.querySelector('#txBold').addEventListener('click', () => { bold = !bold; withSel(L => L.bold = !L.bold); paintBar(); });
-    m.querySelector('#txSmall').addEventListener('click', () => withSel(L => L.fs = Math.max(0.01, L.fs / 1.15)));
-    m.querySelector('#txBig').addEventListener('click', () => withSel(L => L.fs = Math.min(0.5, L.fs * 1.15)));
-    m.querySelector('#txDel').addEventListener('click', () => { layers = layers.filter(l => l.id !== sel); sel = null; draw(); });
-    m.addEventListener('keydown', e => { if ((e.key === 'Delete') && sel && !(e.target.closest && e.target.closest('.tx-t'))) { layers = layers.filter(l => l.id !== sel); sel = null; draw(); } });
+    const size = k => withSel(L => { if (L.type === 'arrow' || L.type === 'pen') L.w = Math.min(0.03, Math.max(0.0015, L.w * k)); else L.fs = Math.min(0.5, Math.max(0.01, L.fs * k)); });
+    m.querySelector('#txSmall').addEventListener('click', () => size(1 / 1.2));
+    m.querySelector('#txBig').addEventListener('click', () => size(1.2));
+    const delSel = () => { if (!sel) return; layers = layers.filter(l => l.id !== sel); sel = null; touch(); draw(); };
+    m.querySelector('#txDel').addEventListener('click', delSel);
+    m.addEventListener('keydown', e => { if ((e.key === 'Delete' || e.key === 'Backspace') && sel && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); delSel(); } });
+    m.querySelector('#txCancel').addEventListener('click', () => {
+      const changed = JSON.stringify(layers) !== JSON.stringify(pic.layers || []);
+      if (changed && !confirm('Leave without saving? Your writing on this picture will be lost.')) return;
+      delete txDrafts[dkey]; txKeep(); closeModal();
+    });
     m.querySelector('#txSave').addEventListener('click', async () => {
       const btn = m.querySelector('#txSave'); btn.disabled = true; btn.textContent = 'Saving…';
       try {
         const assets = await bkAssets(); if (!assets) throw new Error('Not connected yet');
-        layers = layers.filter(l => String(l.t).trim());
-        const im = await bkImgEl(bkUrl(base));
-        const W = im.naturalWidth, H = im.naturalHeight;
+        layers = layers.filter(l => (l.type === 'arrow' || l.type === 'pen') ? true : String(l.t).trim());
+        const bc = await baseCanvas;
+        const W = bc.width, H = bc.height;
         const c = document.createElement('canvas'); c.width = W; c.height = H;
-        const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.drawImage(im, 0, 0);
+        const ctx = c.getContext('2d'); ctx.drawImage(bc, 0, 0);
         try { await document.fonts.ready; } catch (e) {}
         layers.forEach(L => txDraw(ctx, L, W, H));
         const blob = await new Promise(r => c.toBlob(r, 'image/png'));
@@ -9944,10 +10051,12 @@ async function bkWrite(b, i) {
           const up = await assets.upload(blob, upName(`${b.name} - picture ${i + 1} (with text).png`)); bkUrlCache[up.id] = up.url;
           pic.orig = base; pic.a = up.id; pic.layers = layers; pic.size = blob.size;
         } else { pic.a = base; delete pic.orig; delete pic.layers; }
+        delete txDrafts[dkey]; txKeep();
         bkSyncImg(b); save(); closeModal(); bkRender(); toast('Saved ✓');
         if (prev !== base && prev !== pic.a) { try { await assets.delete(prev); } catch (e) {} }
       } catch (e) { console.error(e); btn.disabled = false; btn.textContent = 'Save'; toastErr('Save', e); }
     });
+    if (txDrafts[dkey]) toast('Your unsaved writing is back');
     if (!layers.length) setTimeout(() => m.querySelector('#txAdd').click(), 200);
   });
 }
