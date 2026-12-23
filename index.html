@@ -10661,8 +10661,8 @@ async function bkWrite(b, i) {
       if (!document.contains(st)) return;
       let ids = msel.size ? msel : (sel && sel !== '__page' ? new Set([sel]) : null);
       if (editingText(e)) {   // inside a text: with words highlighted → normal copy; with nothing highlighted → copy the whole box
-        const sl = getSelection(); if (sl && !sl.isCollapsed && String(sl).trim()) return;
-        const lay = e.target.closest('.tx-layer'); if (lay && lay.dataset.id) ids = new Set([lay.dataset.id]);
+        const sl = getSelection(), lay = e.target.closest('.tx-layer'), whole = lay && lay.querySelector('.tx-t');
+        if (sl && !sl.isCollapsed && String(sl).trim() && !(whole && String(sl).trim() === whole.innerText.trim())) return; if (lay && lay.dataset.id) ids = new Set([lay.dataset.id]);
       }
       if (!ids || !ids.size) return;
       const items = layers.filter(l => ids.has(l.id)).map(l => JSON.parse(JSON.stringify(l)));
@@ -10677,6 +10677,15 @@ async function bkWrite(b, i) {
     let lastPt = null;
     st.addEventListener('pointermove', e => { lastPt = frac(e); });
     st.addEventListener('pointerleave', () => { lastPt = null; });
+    window.__txPasteText = txt => {   // plain words pasted on the page → a new text box with them, where the mouse is
+      const lastT = [...layers].reverse().find(l => !l.type || l.type === 'text');
+      const L = lastT ? Object.assign(JSON.parse(JSON.stringify(lastT)), { id: 't' + Date.now(), t: txt, rot: 0 }) : { id: 't' + Date.now(), type: 'text', t: txt, x: 0.05, y: 0.05, fs: 0.04, color, bg, style, bold };
+      delete L.on;
+      if (lastPt) { L.x = lastPt[0]; L.y = lastPt[1]; }
+      else if (blank) { let bottom = 0; st.querySelectorAll('.tx-layer').forEach(e => { bottom = Math.max(bottom, e.offsetTop + e.offsetHeight); }); L.x = 0.05; L.y = (bottom + 10) / (st.clientHeight || 1); }
+      layers.push(L); sel = null; msel = new Set([L.id]); tool = 'move'; touch(); draw(); if (blank) ensureFits();
+      toast('Pasted ✓ — drag to place it');
+    };
     window.__txPasteItems = async () => {
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
       let clip = window.__txClip; if (!clip) { try { clip = JSON.parse(localStorage.getItem('pw-txclip') || 'null'); } catch (err) {} }
@@ -11238,6 +11247,7 @@ window.addEventListener('paste', e => {
     if (fl.length) { e.preventDefault(); e.stopImmediatePropagation(); window.__txDrop(fl); return; }
     const txt = e.clipboardData && e.clipboardData.getData('text/plain');
     if (txt === 'PAGEWISE-ITEMS' && window.__txPasteItems) { e.preventDefault(); e.stopImmediatePropagation(); window.__txPasteItems(); }
+    else if (txt && txt.trim() && window.__txPasteText && !(t0 && t0.closest && t0.closest('input, textarea'))) { e.preventDefault(); e.stopImmediatePropagation(); window.__txPasteText(txt.trim()); }
     return;
   }
   const b = bkOpenId && books.find(x => x.id === bkOpenId);
