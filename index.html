@@ -9994,6 +9994,8 @@ async function bkWrite(b, i) {
       <button class="btn-soft" data-txt="arrow" title="Draw a straight arrow: press and drag">↗ Arrow</button>
       <button class="btn-soft" data-txt="curve" title="Draw a curved arrow: press and drag">↷ Curved</button>
       <button class="btn-soft" data-txt="curve2" title="Curved the other way">↶</button>
+      <button class="btn-soft" data-txt="line" title="Draw a straight line: press and drag (hold Shift for a straight across line)">╱ Line</button>
+      <button class="btn-soft" data-txt="divider" title="Tap where the next question starts: a line across the whole page">➖ Divider</button>
       <button class="btn-soft" data-txt="pen" title="Draw by hand">✎ Draw</button>
       <button class="btn-soft" data-txt="penarrow" title="Draw by hand, ending with an arrow head">✎➝ Hand arrow</button>
       <span class="sep"></span>
@@ -10069,7 +10071,7 @@ async function bkWrite(b, i) {
     });
     m.querySelector('#txPicFile').addEventListener('change', e => { const fl = [...e.target.files]; e.target.value = ''; if (fl.length) addPicFiles(fl); });
     m.querySelector('#txClear').addEventListener('click', () => { clr = !clr; makeBase(); toast(clr ? 'Clearer ✓ — Save to keep it' : 'Back to the original picture'); });
-    const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
+    const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen.', line: 'Press and drag — a straight line. It snaps level when it is almost flat.', divider: 'Tap on the page where the next question starts — a line goes across the whole page.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
     const cur = () => layers.find(l => l.id === sel);
     const paintBar = () => {
       const L = cur(), c = L || { color, bg, style, bold };
@@ -10270,14 +10272,26 @@ async function bkWrite(b, i) {
       }
       e.preventDefault();
       const start = frac(e), w = (tool === 'pen' || tool === 'penarrow') ? 0.004 : 0.0045;
+      const lc = (tool === 'line' || tool === 'divider') && color.toLowerCase() === '#ffffff' && !(blank && blank.c === '#222831') ? '#555555' : color;
+      if (tool === 'divider') {   // one tap: a line across the page
+        const D = { id: 's' + Date.now(), type: 'arrow', p: [[0.04, start[1]], [0.96, start[1]]], color: lc, w: 0.003, bend: 0, head: false };
+        layers.push(D); sel = null; touch(); draw(); return;
+      }
       const L = tool.startsWith('pen')
         ? { id: 's' + Date.now(), type: 'pen', p: [start], color, w, head: tool === 'penarrow' }
-        : { id: 's' + Date.now(), type: 'arrow', p: [start, start], color, w, bend: tool === 'curve' ? 0.25 : tool === 'curve2' ? -0.25 : 0, head: true };
+        : { id: 's' + Date.now(), type: 'arrow', p: [start, start], color: tool === 'line' ? lc : color, w, bend: tool === 'curve' ? 0.25 : tool === 'curve2' ? -0.25 : 0, head: tool !== 'line' };
       layers.push(L); sel = L.id;
       const mv = e2 => {
         const f = frac(e2);
         if (L.type === 'pen') { const q = L.p[L.p.length - 1]; if (Math.hypot((f[0] - q[0]) * NW, (f[1] - q[1]) * NH) > NW * 0.003) L.p.push(f); }
-        else L.p[1] = f;
+        else {
+          L.p[1] = f;
+          if (tool === 'line') {   // snap level / upright when almost
+            const dx = (f[0] - L.p[0][0]) * NW, dy = (f[1] - L.p[0][1]) * NH;
+            if (e2.shiftKey || Math.abs(dy) < Math.abs(dx) * 0.07) L.p[1] = [f[0], L.p[0][1]];
+            else if (Math.abs(dx) < Math.abs(dy) * 0.07) L.p[1] = [L.p[0][0], f[1]];
+          }
+        }
         drawSvg();
       };
       const up = () => {
