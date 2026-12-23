@@ -214,6 +214,7 @@
 
   /* ---------- Notebook header ---------- */
   .nb-head { margin-bottom: 14px; }
+  body.on-nb .canvas-wrap { position: relative; z-index: 0; }
   body.on-nb .nb-head { position: sticky; top: 0; z-index: 39; background: var(--bg, #2a3830); padding: 8px 0 10px; margin-top: -8px; box-shadow: 0 8px 12px -10px rgba(0,0,0,.5); }
   .back-link { color: var(--text-3); text-decoration: none; font-size: 13px; }
   .back-link:hover { color: var(--text); }
@@ -967,6 +968,10 @@
   /* Settings panel floats on the right at every width; on narrow windows (e.g. Ask Claude open) it overlays instead of pushing the page down */
   body.side-set .edit-tools:not([hidden]) { position: fixed; right: 12px; left: auto; top: 70px; bottom: 12px; width: min(272px, calc(100vw - 60px)); overflow-y: auto; z-index: 60; background: #fff; border-radius: 14px; padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
   .et-x { display:none; }
+  .dir-seg { display:inline-flex; align-items:center; gap:4px; margin-right:8px; font-size:13px; color:#6b6a63; }
+  .dir-seg[hidden] { display:none; }
+  .dir-seg button { border:1px solid #d8d6cb; background:#f6f4ee; color:#3a3830; border-radius:8px; padding:6px 10px; font:600 13px/1 inherit; cursor:pointer; }
+  .dir-seg button.on { background:#3d3591; border-color:#3d3591; color:#fff; }
   body.side-set .edit-tools .et-x { display:flex; align-items:center; justify-content:center; position:sticky; top:0; margin:-4px -4px 6px auto; width:30px; height:30px; border-radius:50%; border:0; background:#ece9df; color:#3a3830; font:700 15px/1 Inter, sans-serif; cursor:pointer; z-index:2; }
   body.side-set .edit-tools .et-x:hover { background:#e07a6a; color:#fff; }
   body.side-set .edit-tools .toolbar { border: 0; padding: 0 0 10px; margin: 0 0 10px; border-bottom: 1px solid #eeece4; border-radius: 0; }
@@ -1647,6 +1652,7 @@
         <span style="flex:1;"></span>
         <span class="sync-state" data-sync></span>
         <button class="nav-btn" id="saveProjectBtn">Save project</button>
+        <span class="dir-seg" id="nbDirSeg" hidden><span>Start from</span><button data-nbdir="rtl">Right ⇦</button><button data-nbdir="ltr">⇨ Left</button></span>
         <button class="nav-btn" id="docSaveBtn" hidden style="background:#e3b341; color:#2a2410; border-color:#e3b341; font-weight:700;">📄 Save as PDF</button>
         <button class="nav-btn" id="downloadPdfBtn">Download as PDF</button>
       </div>
@@ -2325,7 +2331,7 @@ function splitForRemote() {
     secNames,
     pdfFolders,
     pdfFiles,
-    notebooks: notebooks.map(n => ({ id: n.id, title: n.title, ...(n.color ? { color: n.color } : {}), ...((n.bookmarks && n.bookmarks.length) ? { bookmarks: n.bookmarks } : {}), ...((n.phrases && n.phrases.length) ? { phrases: n.phrases } : {}), ...(n.lastPage ? { lastPage: n.lastPage } : {}), ...(n.doc ? { doc: n.doc } : {}), pageIds: n.pages.map(p => p.id) }))
+    notebooks: notebooks.map(n => ({ id: n.id, title: n.title, ...(n.color ? { color: n.color } : {}), ...((n.bookmarks && n.bookmarks.length) ? { bookmarks: n.bookmarks } : {}), ...((n.phrases && n.phrases.length) ? { phrases: n.phrases } : {}), ...(n.lastPage ? { lastPage: n.lastPage } : {}), ...(n.doc ? { doc: n.doc } : {}), ...(n.dir ? { dir: n.dir } : {}), pageIds: n.pages.map(p => p.id) }))
   };
   bgRecent.forEach(id => { if (bgImages[id]) docs['bgimg-' + id] = { src: bgImages[id] }; });
   photos.forEach(p => { if (photoData[p.id]) docs['ph-' + p.id] = { src: photoData[p.id] }; });
@@ -2417,7 +2423,7 @@ function hydrateFromRemote(docsById) {
   const take = id => { const p = byId[id]; delete byId[id]; return p; };
   let nbs = [];
   if (prof && Array.isArray(prof.notebooks)) {
-    nbs = prof.notebooks.map(n => ({ ...(n.bookmark && !n.bookmarks ? { bookmarks: [n.bookmark] } : {}), id: n.id, title: n.title || '', ...(n.color ? { color: n.color } : {}), ...((n.bookmarks && n.bookmarks.length) ? { bookmarks: n.bookmarks } : {}), ...((n.phrases && n.phrases.length) ? { phrases: n.phrases } : {}), ...(n.lastPage ? { lastPage: n.lastPage } : {}), ...(n.doc ? { doc: n.doc } : {}), pages: (n.pageIds || []).map(take).filter(Boolean) }));
+    nbs = prof.notebooks.map(n => ({ ...(n.bookmark && !n.bookmarks ? { bookmarks: [n.bookmark] } : {}), id: n.id, title: n.title || '', ...(n.color ? { color: n.color } : {}), ...((n.bookmarks && n.bookmarks.length) ? { bookmarks: n.bookmarks } : {}), ...((n.phrases && n.phrases.length) ? { phrases: n.phrases } : {}), ...(n.lastPage ? { lastPage: n.lastPage } : {}), ...(n.doc ? { doc: n.doc } : {}), ...(n.dir ? { dir: n.dir } : {}), pages: (n.pageIds || []).map(take).filter(Boolean) }));
   } else if (prof && Array.isArray(prof.pageOrder) && prof.pageOrder.length) {
     nbs = [{ id: 'n' + Date.now(), title: 'French for Beginners – Grammar', pages: prof.pageOrder.map(take).filter(Boolean) }];
   }
@@ -3689,6 +3695,7 @@ function renderInner() {
   if (isDoc) { prevBtn.disabled = current <= 1; document.getElementById('indexBtn').style.display = 'none'; }
   { const bl = document.getElementById('nbBackLink'); bl.href = isDoc ? '#bknotes' : '#notebook'; bl.innerHTML = isDoc ? '&larr; All notes' : '&larr; All notebooks'; }
   document.getElementById('docSaveBtn').hidden = !isDoc;
+  { const ds = document.getElementById('nbDirSeg'); ds.hidden = !isDoc; ds.querySelectorAll('[data-nbdir]').forEach(b => b.classList.toggle('on', (nb.dir || 'ltr') === b.dataset.nbdir)); }
   document.getElementById('downloadPdfBtn').style.display = isDoc ? 'none' : '';
   document.getElementById('deleteNbBtn').textContent = isDoc ? 'Delete note' : 'Delete notebook';
   document.getElementById('pinNbBtn').style.display = isDoc ? 'none' : '';
@@ -6122,6 +6129,10 @@ function attachHandlers(p) {
       const elH = e => { const w = document.querySelector(`[data-el="${e.id}"]`); return w && w.offsetHeight ? w.offsetHeight : elH0(e); };
       const elH0 = e => e.type === 'box' || e.type === 'chart' ? e.height : e.type === 'image' ? e.width * 0.75 : e.type === 'table' ? e.rows * e.cellH : (e.type === 'line' || e.type === 'arrow') ? 50 : 40;
       if (p.elements.length) el.y = Math.max(...p.elements.map(e => (e.y || 0) + elH(e))) + 24;
+      if (nbRtl()) {   // the note starts from the right
+        if (el.type === 'text') el.align = 'right';
+        el.x = nbStartX(el.type === 'table' ? el.cols * el.cellW : el.width || el.length || 160);
+      }
       p.elements.push(el);
       selectedId = el.id;
       render();
@@ -6602,6 +6613,13 @@ document.addEventListener('pointerup', () => {
   }
 });
 
+function nbRtl() { const nb = activeNotebook(); return !!(nb && nb.dir === 'rtl'); }
+function nbStartX(w) { const c = document.getElementById('canvas'); const W = c ? c.clientWidth : 760; return Math.max(0, Math.round(W - (w || 160) - 30)); }
+document.getElementById('nbDirSeg').addEventListener('click', e => {
+  const b = e.target.closest('[data-nbdir]'); const nb = activeNotebook(); if (!b || !nb) return;
+  if (b.dataset.nbdir === 'rtl') nb.dir = 'rtl'; else delete nb.dir;
+  save(); render(); toast(nb.dir === 'rtl' ? 'New writing and pictures start from the right' : 'New writing and pictures start from the left');
+});
 document.getElementById('docSaveBtn').addEventListener('click', () => {
   const nb = activeNotebook(); if (!nb || !nb.doc) return;
   promptNoteWhere(nb, () => downloadPdf(false, null, async (blob, shots, name) => {
@@ -11983,7 +12001,7 @@ GROUP_ORDER.push('Files');
     const named = files.map((f, i) => new File([f], f.name && f.name !== 'image.png' ? f.name : `Screenshot ${new Date().toLocaleString().replace(/[/:]/g, '-')}${files.length > 1 ? ' ' + (i + 1) : ''}.png`, { type: f.type || 'image/png' }));
     const c = document.getElementById('canvas');
     let ev = { clientX: -1, clientY: -1 };
-    if (c && place() === 'page') {
+    if (c && place() === 'page' && !(activeNotebook() && activeNotebook().doc)) {   // (in a note it goes under what is already there, like a notebook)
       // put it in the middle of what you're looking at on the page
       const r = c.getBoundingClientRect();
       const cx = Math.min(Math.max(window.innerWidth / 2, r.left + 40), r.right - 80), cy = Math.min(Math.max(window.innerHeight / 2 - 80, r.top + 40), r.bottom - 40);
@@ -12045,7 +12063,7 @@ GROUP_ORDER.push('Files');
           const small = await compressImage(r.result);
           pushHistory();
           const el = newElement('image');
-          el.src = small; el.x = pt ? pt.x + i * 20 : 30; el.y = y + i * 20;
+          el.src = small; el.x = pt ? pt.x + i * 20 : (nbRtl() ? nbStartX(el.width) : 30); el.y = y + i * 20;
           pg.elements.push(el); selectedId = el.id;
           render(); scheduleSave();
         };
