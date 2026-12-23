@@ -7692,6 +7692,7 @@ function afterItemChange() {
   if (nb && document.activeElement !== nbTitleInput) nbTitleInput.value = nb.title || '';
   if (document.getElementById('viewApp').classList.contains('active') && document.getElementById('notebookMode').style.display !== 'none' && !nb) renderLibrary();
   renderShortcuts();
+  if (location.hash === '#bknotes' && typeof bkRender === 'function') bkRender();
 }
 
 function closePop() {
@@ -7699,6 +7700,39 @@ function closePop() {
   document.querySelectorAll('.dots.on').forEach(d => d.classList.remove('on'));
 }
 
+// Notes (PDF Studio): rename, colour, download as PDF, delete
+ITEM_ACTIONS.note = {
+  title: id => (notebooks.find(n => n.id === id) || {}).title || 'Untitled',
+  label: 'note',
+  rename(id, t) { const n = notebooks.find(x => x.id === id); if (!n) return; pushHistory(); n.title = t; },
+  color(id) {
+    const n = notebooks.find(x => x.id === id); if (!n) return;
+    const apply = c => { pushHistory(); if (c) n.color = c; else delete n.color; closeModal(); save(); bkRender(); toast('Color changed'); };
+    openModal(`<h2>Note color</h2>
+      <div class="card-colors">
+        <button class="cc ${!n.color ? 'on' : ''}" data-cc="" title="Default" style="background:var(--bg-2); border-color:${!n.color ? '' : 'var(--line)'};">↺</button>
+        ${CARD_COLORS.map(c => `<button class="cc ${n.color === c ? 'on' : ''}" data-cc="${c}" style="background:${c};"></button>`).join('')}
+        <label class="cc" title="Pick any color" style="background:var(--bg-3);">+<input type="color" id="ccPick" value="${n.color || '#3f5a7a'}" style="opacity:0; width:0; height:0; position:absolute;"></label>
+      </div>
+      <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button></div>`, m => {
+      m.querySelectorAll('[data-cc]').forEach(b => b.addEventListener('click', () => safe('Color', () => apply(b.dataset.cc))));
+      m.querySelector('#ccPick').addEventListener('change', e => safe('Color', () => apply(e.target.value)));
+    });
+  },
+  download(id) {   // a PDF file on this device (to send on WhatsApp…)
+    const n = notebooks.find(x => x.id === id); if (!n) return;
+    toast('Making the PDF…');
+    openNotebook(id, 1);
+    setTimeout(() => downloadPdf(false), 700);
+  },
+  remove(id) {
+    const n = notebooks.find(x => x.id === id); if (!n) return;
+    openModal(`<h2>Delete “${escapeHtml(n.title || 'note')}”?</h2><p>Its ${n.pages.length} page${n.pages.length === 1 ? '' : 's'} will be deleted. PDFs you already saved stay.</p>
+      <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="ndOk" style="background:#e07a6a; color:#2a1410;">Delete</button></div>`, m => {
+      m.querySelector('#ndOk').addEventListener('click', () => { pushHistory(); notebooks = notebooks.filter(x => x.id !== id); closeModal(); save(); bkRender(); toast('Note deleted'); });
+    });
+  },
+};
 function openItemMenu(btn) {
   const [kind, id] = btn.dataset.itemmenu.split(':');
   const act = ITEM_ACTIONS[kind];
@@ -9810,10 +9844,10 @@ function bkRender() {
       crumbs.innerHTML = home + '<span>›</span><span class="here">Notes</span>';
       bkBtns(['bkBack']);
       const notes = notebooks.filter(n => n.doc).sort((a, b2) => (b2.doc.t || 0) - (a.doc.t || 0));
-      lib.innerHTML = `<div style="grid-column:1/-1; margin-bottom:6px;"><button class="action btn-primary" data-newnote>+ New note</button></div>` + (notes.map(n => `<div class="fl-wrap"><button class="fl-item" data-opennote="${n.id}">
+      lib.innerHTML = `<div style="grid-column:1/-1; margin-bottom:6px;"><button class="action btn-primary" data-newnote>+ New note</button></div>` + (notes.map(n => `<div class="fl-wrap"><button class="fl-item" data-opennote="${n.id}"${n.color ? ` style="background:${n.color}; border-color:${n.color};"` : ''}>
           <span class="fl-ico" style="background:#3a3560; color:#c9b8ff;">📝</span>
           <span class="fl-text"><span class="fl-name" dir="auto">${escapeHtml(n.title || 'Untitled')}</span><span class="fl-meta">${n.pages.length} page${n.pages.length === 1 ? '' : 's'} · saves to ${n.doc.to === 'pics' ? 'Edit pictures' : 'PDF › ' + escapeHtml(bkFolderName(n.doc.folder) || 'PDF')}</span></span>
-        </button></div>`).join('') || `<div class="ph-empty" style="grid-column:1/-1;">No notes yet.<br>Press <b>+ New note</b> — write your lesson, paste the pictures, one lesson per page. When you finish, press <b>📄 Save as PDF</b>.</div>`);
+        </button><button class="dots" data-itemmenu="note:${n.id}" title="More" aria-label="More options">⋮</button></div>`).join('') || `<div class="ph-empty" style="grid-column:1/-1;">No notes yet.<br>Press <b>+ New note</b> — write your lesson, paste the pictures, one lesson per page. When you finish, press <b>📄 Save as PDF</b>.</div>`);
       return;
     }
     if (bkView === 'pics') {
