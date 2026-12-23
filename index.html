@@ -10647,8 +10647,13 @@ async function bkWrite(b, i) {
     });
     // Ctrl+C / Ctrl+V: copy things to another page (pictures too)
     const onCopy = e => {
-      if (!document.contains(st) || editingText(e)) return;
-      const ids = msel.size ? msel : (sel && sel !== '__page' ? new Set([sel]) : null); if (!ids || !ids.size) return;
+      if (!document.contains(st)) return;
+      let ids = msel.size ? msel : (sel && sel !== '__page' ? new Set([sel]) : null);
+      if (editingText(e)) {   // inside a text: with words highlighted → normal copy; with nothing highlighted → copy the whole box
+        const sl = getSelection(); if (sl && !sl.isCollapsed && String(sl).trim()) return;
+        const lay = e.target.closest('.tx-layer'); if (lay && lay.dataset.id) ids = new Set([lay.dataset.id]);
+      }
+      if (!ids || !ids.size) return;
       const items = layers.filter(l => ids.has(l.id)).map(l => JSON.parse(JSON.stringify(l)));
       // keep sizes in page pixels so they paste the same size on any page
       const clip = { NW, NH, items, t: Date.now() };
@@ -10658,7 +10663,11 @@ async function bkWrite(b, i) {
       toast(`Copied ${items.length} — open a page and press Ctrl+V`);
     };
     document.addEventListener('copy', onCopy);
+    let lastPt = null;
+    st.addEventListener('pointermove', e => { lastPt = frac(e); });
+    st.addEventListener('pointerleave', () => { lastPt = null; });
     window.__txPasteItems = async () => {
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
       let clip = window.__txClip; if (!clip) { try { clip = JSON.parse(localStorage.getItem('pw-txclip') || 'null'); } catch (err) {} }
       if (!clip || !clip.items || !clip.items.length) return false;
       const assets = await bkAssets();
@@ -10673,6 +10682,12 @@ async function bkWrite(b, i) {
           try { const bl = await (await fetch(bkUrl(D.a))).blob(); const up = await assets.upload(bl, upName(`${b.name} - part ${Date.now()}.${/png/.test(bl.type) ? 'png' : 'jpg'}`)); bkUrlCache[up.id] = up.url; uploadedHere.add(up.id); D.a = up.id; } catch (err) { continue; }
         }
         layers.push(D); nidx.add(D.id);
+      }
+      if (lastPt) {   // put them where the mouse is
+        const add = layers.filter(l => nidx.has(l.id)); let mx = 1e9, my = 1e9;
+        add.forEach(L => { if (L.p) L.p.forEach(([x, y]) => { mx = Math.min(mx, x); my = Math.min(my, y); }); else { mx = Math.min(mx, L.x); my = Math.min(my, L.y); } });
+        const dx = lastPt[0] - mx, dy = lastPt[1] - my;
+        add.forEach(L => { if (L.p) L.p = L.p.map(([x, y]) => [x + dx, y + dy]); else { L.x += dx; L.y += dy; } });
       }
       sel = null; msel = nidx; tool = 'move'; touch(); draw(); if (blank) ensureFits();
       toast(`Pasted ${nidx.size} ✓ — drag to place them`);
@@ -11205,7 +11220,9 @@ function bkAddImages(files) {
 // Ctrl+V in a pictures book → the screenshot becomes the next page
 window.addEventListener('paste', e => {
   if (window.__txDrop && document.querySelector('#modalBack.open #txStage')) {
-    const t0 = e.target; if (t0 && t0.closest && t0.closest('[contenteditable="true"]')) return;
+    const t0 = e.target, tx0 = e.clipboardData && e.clipboardData.getData('text/plain');
+    if (tx0 === 'PAGEWISE-ITEMS' && window.__txPasteItems) { e.preventDefault(); e.stopImmediatePropagation(); window.__txPasteItems(); return; }
+    if (t0 && t0.closest && t0.closest('[contenteditable="true"]')) return;
     const fl = [...((e.clipboardData && e.clipboardData.items) || [])].filter(it => it.kind === 'file' && /^image\//.test(it.type)).map(it => it.getAsFile()).filter(Boolean);
     if (fl.length) { e.preventDefault(); e.stopImmediatePropagation(); window.__txDrop(fl); return; }
     const txt = e.clipboardData && e.clipboardData.getData('text/plain');
