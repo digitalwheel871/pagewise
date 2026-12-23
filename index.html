@@ -4260,7 +4260,7 @@ function renderElementRaw(el) {
   if (el.type === 'text') {
     return `<div class="el-wrap ${sel}" data-el="${el.id}" style="left:${el.x}px; top:${el.y}px; width:${el.width}px;">
       ${chrome}
-      <div class="text-el" contenteditable="true" data-textedit="${el.id}" style="color:${el.color};${el.fs ? ` font-size:${el.fs}px;` : ''}${el.bold ? ' font-weight:700;' : ''}${el.align ? ' text-align:' + el.align + ';' : ''}${textBoard(el)}${el.rotate ? ` transform:rotate(${el.rotate}deg);` : ''}">${el.text === 'Write here...' ? '' : (el.html ? cleanRich(el.html) : textLines(el.text))}</div>
+      <div class="text-el" contenteditable="true" data-textedit="${el.id}" dir="${typeof nbRtl === 'function' && nbRtl() ? 'rtl' : 'auto'}" style="color:${el.color};${el.fs ? ` font-size:${el.fs}px;` : ''}${el.bold ? ' font-weight:700;' : ''}${el.align ? ' text-align:' + el.align + ';' : ''}${textBoard(el)}${el.rotate ? ` transform:rotate(${el.rotate}deg);` : ''}">${el.text === 'Write here...' ? '' : (el.html ? cleanRich(el.html) : textLines(el.text))}</div>
       <div class="resize-handle-x" data-resize="${el.id}"></div>
     </div>`;
   }
