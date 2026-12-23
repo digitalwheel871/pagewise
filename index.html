@@ -1133,11 +1133,16 @@
   .tx-layer.tx-pic { padding:0; border-radius:2px; cursor:move; line-height:0; }
   .tx-layer.tx-pic img { width:100%; height:100%; display:block; pointer-events:none; user-select:none; }
   .tx-layer.tx-pic .tx-cl { position:absolute; left:-6px; bottom:-15px; display:none; padding:4px 9px; border-radius:999px; background:#7a5cf0; color:#fff; font:700 12px/1 Inter, sans-serif; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; white-space:nowrap; line-height:1; }
-  .tx-layer.tx-pic.sel .tx-cl { display:block; }
+  .tx-layer.tx-pic .tx-more { position:absolute; left:-6px; bottom:-14px; display:none; width:26px; height:26px; border-radius:50%; background:#7a5cf0; color:#fff; font:700 13px/22px Inter, sans-serif; text-align:center; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; z-index:4; }
+  .tx-layer.tx-pic.sel .tx-more { display:block; }
+  .tx-layer.tx-pic.pmenu .tx-more { background:#4b3aa8; }
+  .tx-layer.tx-pic.sel.pmenu .tx-cl, .tx-layer.tx-pic.sel.pmenu .tx-crop-b, .tx-layer.tx-pic.sel.pmenu .tx-cp-b { display:block; left:-6px; bottom:auto; z-index:5; min-width:96px; text-align:left; }
+  .tx-layer.tx-pic.sel.pmenu .tx-cl { top:calc(100% + 16px); }
+  .tx-layer.tx-pic.sel.pmenu .tx-crop-b { top:calc(100% + 44px); }
+  .tx-layer.tx-pic.sel.pmenu .tx-cp-b { top:calc(100% + 72px); }
   .tx-layer.tx-pic .tx-crop-b { position:absolute; left:92px; bottom:-15px; display:none; padding:4px 9px; border-radius:999px; background:#22a06b; color:#fff; font:700 12px/1 Inter, sans-serif; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; white-space:nowrap; }
-  .tx-layer.tx-pic.sel .tx-crop-b { display:block; }
   .tx-layer.tx-pic .tx-cp-b { position:absolute; left:170px; bottom:-15px; display:none; padding:4px 9px; border-radius:999px; background:#2f6fde; color:#fff; font:700 12px/1 Inter, sans-serif; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; white-space:nowrap; }
-  .tx-layer.tx-pic.sel .tx-cp-b { display:block; }
+
   .tx-cropper { position:fixed; inset:24px; z-index:60; background:rgba(20,28,24,.97); border:1px solid var(--line); border-radius:14px; display:flex; flex-direction:column; padding:12px; }
   .tcr-head { display:flex; gap:8px; align-items:center; margin-bottom:10px; } .tcr-head b { flex:1; }
   .tcr-area { flex:1; display:flex; align-items:center; justify-content:center; overflow:auto; background:#0c0f0e; border-radius:10px; padding:20px; }
@@ -10265,13 +10270,13 @@ async function bkWrite(b, i) {
         let el = st.querySelector(`.tx-layer[data-id="${L.id}"]`);
         if (!el) {
           el = document.createElement('div'); el.className = 'tx-layer tx-pic'; el.dataset.id = L.id;
-          el.innerHTML = `<img src="${bkUrl(L.a)}" alt="" draggable="false"><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-x" title="Delete this picture">✕</span><span class="tx-r" title="Drag to turn">⟳</span><span class="tx-cl" title="Make this picture clearer">✨ Clearer</span><span class="tx-crop-b" title="Cut off the parts you don't want">✂ Crop</span><span class="tx-cp-b" title="Copy this picture, then press Ctrl+V on any page">📋 Copy</span>`;
+          el.innerHTML = `<img src="${bkUrl(L.a)}" alt="" draggable="false"><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-x" title="Delete this picture">✕</span><span class="tx-r" title="Drag to turn">⟳</span><span class="tx-more" title="More: Clearer, Crop, Copy">▾</span><span class="tx-cl" title="Make this picture clearer">✨ Clearer</span><span class="tx-crop-b" title="Cut off the parts you don't want">✂ Crop</span><span class="tx-cp-b" title="Copy this picture, then press Ctrl+V on any page">📋 Copy</span>`;
           st.insertBefore(el, svg); bindPic(el, L);
         }
         const W = st.clientWidth || 1, H = st.clientHeight || 1;
         el.style.left = L.x * W + 'px'; el.style.top = L.y * H + 'px'; el.style.width = L.w * W + 'px'; el.style.height = L.w * W * L.ar + 'px';
         el.style.transform = L.rot ? `rotate(${L.rot}deg)` : '';
-        el.classList.toggle('sel', L.id === sel); el.classList.toggle('msel', msel.has(L.id));
+        el.classList.toggle('sel', L.id === sel); el.classList.toggle('msel', msel.has(L.id)); if (L.id !== sel) el.classList.remove('pmenu');
       });
       drawSvg(); paintBar(); shapeBox();
     };
@@ -10330,6 +10335,8 @@ async function bkWrite(b, i) {
       };
       el.addEventListener('pointerdown', ev => {
         if (ev.target.classList.contains('tx-x')) { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== L.id); sel = null; touch(); draw(); return; }
+        if (ev.target.classList.contains('tx-more')) { ev.preventDefault(); ev.stopPropagation(); el.classList.toggle('pmenu'); return; }
+        if (/tx-cl|tx-crop-b|tx-cp-b/.test(ev.target.className)) el.classList.remove('pmenu');
         if (ev.target.classList.contains('tx-cl')) { ev.preventDefault(); ev.stopPropagation(); clearPic(L, el); return; }
         if (ev.target.classList.contains('tx-cp-b')) { ev.preventDefault(); ev.stopPropagation(); copyItems([L.id]); return; }
         if (ev.target.classList.contains('tx-crop-b')) { ev.preventDefault(); ev.stopPropagation(); cropPic(L, el); return; }
