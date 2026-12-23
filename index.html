@@ -4257,7 +4257,7 @@ function renderElementRaw(el) {
   if (el.type === 'text') {
     return `<div class="el-wrap ${sel}" data-el="${el.id}" style="left:${el.x}px; top:${el.y}px; width:${el.width}px;">
       ${chrome}
-      <div class="text-el" contenteditable="true" data-textedit="${el.id}" style="color:${el.color};${el.fs ? ` font-size:${el.fs}px;` : ''}${el.bold ? ' font-weight:700;' : ''}${el.align ? ' text-align:' + el.align + ';' : ''}${el.rotate ? ` transform:rotate(${el.rotate}deg);` : ''}">${el.text === 'Write here...' ? '' : (el.html ? cleanRich(el.html) : textLines(el.text))}</div>
+      <div class="text-el" contenteditable="true" data-textedit="${el.id}" style="color:${el.color};${el.fs ? ` font-size:${el.fs}px;` : ''}${el.bold ? ' font-weight:700;' : ''}${el.align ? ' text-align:' + el.align + ';' : ''}${textBoard(el)}${el.rotate ? ` transform:rotate(${el.rotate}deg);` : ''}">${el.text === 'Write here...' ? '' : (el.html ? cleanRich(el.html) : textLines(el.text))}</div>
       <div class="resize-handle-x" data-resize="${el.id}"></div>
     </div>`;
   }
@@ -4536,7 +4536,9 @@ function renderSettingsPanelInner(p) {
       <div class="ctrl-row"><span>Weight</span><span class="scope-seg"><button id="ctrlNormal" class="${el.bold ? '' : 'on'}">Normal</button><button id="ctrlBold" class="${el.bold ? 'on' : ''}" style="font-weight:800;">Bold</button></span><span style="font-size:12px; color:#8a8880;">whole text · select words for just them</span></div>
       <div class="ctrl-row"><span>Align</span><span class="scope-seg"><button data-align="left" class="${(el.align || 'left') === 'left' ? 'on' : ''}" title="Left"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 10h10M4 14h16M4 18h10"/></svg></button><button data-align="center" class="${el.align === 'center' ? 'on' : ''}" title="Center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M7 10h10M4 14h16M7 18h10"/></svg></button><button data-align="right" class="${el.align === 'right' ? 'on' : ''}" title="Right"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M10 10h10M4 14h16M10 18h10"/></svg></button></span><span style="font-size:12px; color:#8a8880;">whole text · select a line for just it</span></div>
       <div class="ctrl-row"><span>List</span><span class="scope-seg">${[['none', 'None'], ['ul', '• Bullets'], ['ol', '1. Numbers'], ['dash', '– Dash']].map(([k, l]) => `<button data-list="${k}">${l}</button>`).join('')}</span><span style="font-size:12px; color:#8a8880;">the lines you picked · or the whole text</span></div>
-      <div class="ctrl-row"><span>Color</span>${swatchRow(palette(), el.color, 'ctrlColor')}</div>`;
+      <div class="ctrl-row"><span>Color</span>${swatchRow(palette(), el.color, 'ctrlColor')}</div>
+      <div class="ctrl-row"><span>Style</span><span class="scope-seg"><button id="ctrlPlain" class="${el.board ? '' : 'on'}">Plain</button><button id="ctrlBoardOn" class="${el.board ? 'on' : ''}">▭ Board</button></span></div>
+      ${el.board ? `<div class="ctrl-row"><span>Board</span>${swatchRow([...BOARD_COLORS, ...palette().filter(c => !BOARD_COLORS.includes(c))], el.board, 'ctrlBoard')}</div>` : ''}`;
   } else if (el.type === 'line' || el.type === 'arrow') {
     controls = `
       <div class="ctrl-row"><span>Length</span><input type="range" id="ctrlLength" min="30" max="600" value="${el.length}"><span>${el.length}px</span></div>
@@ -4922,6 +4924,12 @@ function renderSettingsPanelInner(p) {
       pushHistory(); el.color = sw.dataset.color; syncElement(el); renderSettingsPanel(p);
     });
   });
+  { const bp = document.getElementById('ctrlPlain'), bo = document.getElementById('ctrlBoardOn');
+    if (bp) bp.addEventListener('click', () => { if (!el.board) return; pushHistory(); if (el.color === '#ffffff') el.color = BASE_COLORS[0]; delete el.board; syncElement(el); renderSettingsPanel(p); scheduleSave(); });
+    if (bo) bo.addEventListener('click', () => { if (el.board) return; pushHistory(); el.board = '#4b4442'; el.color = boardText(el.board); syncElement(el); renderSettingsPanel(p); scheduleSave(); }); }
+  panel.querySelectorAll('[data-swatchfor="ctrlBoard"]').forEach(sw => {
+    sw.addEventListener('click', e => { e.stopImmediatePropagation(); pushHistory(); const was = boardText(el.board); el.board = sw.dataset.color; if (el.color === was || el.color === '#ffffff' || el.color === '#2c2c2a') el.color = boardText(el.board); syncElement(el); renderSettingsPanel(p); scheduleSave(); }, true);
+  });
   panel.querySelectorAll('[data-swatchfor="ctrlFill"]').forEach(sw => {
     sw.addEventListener('click', () => { pushHistory(); el.fillColor = sw.dataset.color; syncElement(el); renderSettingsPanel(p); });
   });
@@ -4986,6 +4994,7 @@ function renderSettingsPanelInner(p) {
       if (!palette().includes(c)) customColors.push(c);
       const f = inp.dataset.customfor;
       if (f === 'ctrlCell') { paintCells(c); return; }
+      if (f === 'ctrlBoard') { el.board = c; el.color = boardText(c); syncElement(el); renderSettingsPanel(p); return; }
       if (f === 'ctrlFill') el.fillColor = c;
       else if (f === 'ctrlHeader') el.headerFill = c;
       else if (colourText(c)) { renderSettingsPanel(p); return; }
@@ -5027,6 +5036,14 @@ function renderSettingsPanelInner(p) {
   });
 }
 
+// Board: the words sit on a coloured board (like Snapchat) — or plain on the page
+const BOARD_COLORS = ['#000000', '#4b4442', '#3d3591', '#1f4e8c', '#1f7a4d', '#c0392b', '#e67e22', '#e3b341', '#ffffff'];
+function textBoard(el) {
+  if (!el.board) return '';
+  const m = el.align === 'right' ? ' margin-left:auto;' : el.align === 'center' ? ' margin-left:auto; margin-right:auto;' : '';
+  return ` background:${el.board}; padding:4px 12px; border-radius:8px; width:fit-content; min-width:40px; max-width:100%; box-sizing:border-box;${m}`;
+}
+function boardText(bg) { const h = (bg || '').replace('#', ''); if (h.length < 6) return '#ffffff'; const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16); return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#2c2c2a' : '#ffffff'; }
 function swatchRow(colors, current, name) {
   return `<span class="swatch-row swatch-grid">${colors.map(c => `<span class="swatch ${current === c ? 'selected' : ''} ${c === 'transparent' ? 'swatch-none' : ''}" data-swatchfor="${name}" data-color="${c}" style="background:${c};"></span>`).join('')}
     <label class="swatch add-swatch" title="Add a custom color">+<input type="color" data-customfor="${name}" style="opacity:0; width:0; height:0; position:absolute;"></label><button type="button" class="swatch eye-swatch" data-eye title="Pick a colour from the screen"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 22l1-4 11-11 3 3L6 21z"/><path d="M14 7l3-3a2.1 2.1 0 0 1 3 3l-3 3"/></svg></button>
