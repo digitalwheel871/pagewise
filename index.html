@@ -10616,8 +10616,21 @@ let bkDragFrom = null;
 document.addEventListener('dragstart', e => {
   const t = e.target.closest && e.target.closest('#bkGrid .bk-thumb[draggable="true"]'); if (!t) return;
   bkDragFrom = +t.closest('[data-bkpg]').dataset.bkpg;
-  e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/x-bkpage', String(bkDragFrom)); } catch (err) {}
+  e.dataTransfer.effectAllowed = 'copyMove'; try { e.dataTransfer.setData('text/x-bkpage', String(bkDragFrom)); } catch (err) {}
+  // dropped outside the site (desktop / a folder / an app): it becomes the clear picture file
+  const b = books.find(x => x.id === bkOpenId), pic = b && b.imgs && b.imgs[bkDragFrom], u = pic && bkOutUrl[pic.a + ':' + (b.clear !== false)];
+  if (u && u !== 'loading') { try { e.dataTransfer.setData('DownloadURL', `image/jpeg:${(b.name + ' - ' + (bkDragFrom + 1)).replace(/[:\\/*?"<>|]/g, '-')}.jpg:${u}`); } catch (err) {} }
 });
+// get each picture's clear file ready while the mouse is over it, so dragging it out is instant
+const bkOutUrl = {};
+document.addEventListener('pointerover', e => {
+  const t = e.target.closest && e.target.closest('#bkGrid [data-bkpg]'); if (!t) return;
+  const b = books.find(x => x.id === bkOpenId); if (!b || b.kind !== 'images') return;
+  const i = +t.dataset.bkpg, pic = b.imgs[i]; if (!pic) return;
+  const key = pic.a + ':' + (b.clear !== false); if (bkOutUrl[key]) return;
+  bkOutUrl[key] = 'loading';
+  bkImageOf(b, i).then(bl => { bkOutUrl[key] = URL.createObjectURL(bl); }).catch(() => { delete bkOutUrl[key]; });
+}, { passive: true });
 document.addEventListener('dragover', e => {
   if (bkDragFrom == null) return;
   const c = e.target.closest && e.target.closest('#bkGrid [data-bkpg]'); if (!c) return;
