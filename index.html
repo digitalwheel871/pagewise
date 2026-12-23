@@ -1130,6 +1130,20 @@
   .tx-layer.tx-pic img { width:100%; height:100%; display:block; pointer-events:none; user-select:none; }
   .tx-layer.tx-pic .tx-cl { position:absolute; left:-6px; bottom:-15px; display:none; padding:4px 9px; border-radius:999px; background:#7a5cf0; color:#fff; font:700 12px/1 Inter, sans-serif; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; white-space:nowrap; line-height:1; }
   .tx-layer.tx-pic.sel .tx-cl { display:block; }
+  .tx-layer.tx-pic .tx-crop-b { position:absolute; left:92px; bottom:-15px; display:none; padding:4px 9px; border-radius:999px; background:#22a06b; color:#fff; font:700 12px/1 Inter, sans-serif; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; white-space:nowrap; }
+  .tx-layer.tx-pic.sel .tx-crop-b { display:block; }
+  .tx-cropper { position:fixed; inset:24px; z-index:60; background:rgba(20,28,24,.97); border:1px solid var(--line); border-radius:14px; display:flex; flex-direction:column; padding:12px; }
+  .tcr-head { display:flex; gap:8px; align-items:center; margin-bottom:10px; } .tcr-head b { flex:1; }
+  .tcr-area { flex:1; display:flex; align-items:center; justify-content:center; overflow:auto; background:#0c0f0e; border-radius:10px; padding:20px; }
+  .tcr-stage { position:relative; display:inline-block; line-height:0; user-select:none; touch-action:none; }
+  .tcr-stage img { max-width:min(1000px, 80vw); max-height:62vh; display:block; pointer-events:none; }
+  .tcr-rect { position:absolute; border:2px solid #fff; box-shadow:0 0 0 9999px rgba(0,0,0,.55); cursor:move; }
+  .tcr-shade { display:none; }
+  .tcr-rect span { position:absolute; width:18px; height:18px; background:#7a9cff; border:2px solid #fff; border-radius:4px; }
+  .tcr-rect [data-h="nw"] { left:-10px; top:-10px; cursor:nwse-resize; } .tcr-rect [data-h="ne"] { right:-10px; top:-10px; cursor:nesw-resize; }
+  .tcr-rect [data-h="se"] { right:-10px; bottom:-10px; cursor:nwse-resize; } .tcr-rect [data-h="sw"] { left:-10px; bottom:-10px; cursor:nesw-resize; }
+  .tcr-rect [data-h="n"] { left:50%; top:-10px; margin-left:-9px; cursor:ns-resize; } .tcr-rect [data-h="s"] { left:50%; bottom:-10px; margin-left:-9px; cursor:ns-resize; }
+  .tcr-rect [data-h="e"] { right:-10px; top:50%; margin-top:-9px; cursor:ew-resize; } .tcr-rect [data-h="w"] { left:-10px; top:50%; margin-top:-9px; cursor:ew-resize; }
   .tx-pick { position:absolute; left:50%; top:120px; transform:translateX(-50%); z-index:5; width:min(760px, 92%); background:var(--bg-2, #26332e); border:1px solid var(--line); border-radius:14px; padding:12px; box-shadow:0 18px 50px rgba(0,0,0,.5); }
   .tx-pick-head { display:flex; gap:8px; align-items:center; margin-bottom:8px; } .tx-pick-head b { flex:1; }
   .tx-pick-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:8px; max-height:50vh; overflow:auto; }
@@ -10192,7 +10206,7 @@ async function bkWrite(b, i) {
         let el = st.querySelector(`.tx-layer[data-id="${L.id}"]`);
         if (!el) {
           el = document.createElement('div'); el.className = 'tx-layer tx-pic'; el.dataset.id = L.id;
-          el.innerHTML = `<img src="${bkUrl(L.a)}" alt="" draggable="false"><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-x" title="Delete this picture">✕</span><span class="tx-r" title="Drag to turn">⟳</span><span class="tx-cl" title="Make this picture clearer">✨ Clearer</span>`;
+          el.innerHTML = `<img src="${bkUrl(L.a)}" alt="" draggable="false"><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-x" title="Delete this picture">✕</span><span class="tx-r" title="Drag to turn">⟳</span><span class="tx-cl" title="Make this picture clearer">✨ Clearer</span><span class="tx-crop-b" title="Cut off the parts you don't want">✂ Crop</span>`;
           st.insertBefore(el, svg); bindPic(el, L);
         }
         const W = st.clientWidth || 1, H = st.clientHeight || 1;
@@ -10222,6 +10236,7 @@ async function bkWrite(b, i) {
       el.addEventListener('pointerdown', ev => {
         if (ev.target.classList.contains('tx-x')) { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== L.id); sel = null; touch(); draw(); return; }
         if (ev.target.classList.contains('tx-cl')) { ev.preventDefault(); ev.stopPropagation(); clearPic(L, el); return; }
+        if (ev.target.classList.contains('tx-crop-b')) { ev.preventDefault(); ev.stopPropagation(); cropPic(L, el); return; }
         drag(ev, ev.target.classList.contains('tx-h') ? 'size' : ev.target.classList.contains('tx-r') ? 'rot' : 'move');
       });
     };
@@ -10243,6 +10258,56 @@ async function bkWrite(b, i) {
         touch(); draw(); toast('Clearer ✓');
       } catch (e) { toastErr('Clearer', e); }
       btn.textContent = '✨ Clearer';
+    };
+    // ✂ crop one picture on the page: drag the edges of the frame, then Done
+    const cropPic = async (L, el) => {
+      let im; try { im = await bkImgEl(bkUrl(L.a)); } catch (e) { toastErr('Crop', e); return; }
+      const box = document.createElement('div'); box.className = 'tx-cropper';
+      box.innerHTML = `<div class="tcr-head"><b>✂ Crop — drag the edges or corners of the frame</b><button class="btn-soft" data-tcr="reset">Reset</button><button class="btn-soft" data-tcr="cancel">Cancel</button><button class="btn-yellow" data-tcr="ok">✓ Done</button></div><div class="tcr-area"><div class="tcr-stage"><img src="${bkUrl(L.a)}" alt="" draggable="false"><div class="tcr-shade"></div><div class="tcr-rect"><span data-h="nw"></span><span data-h="n"></span><span data-h="ne"></span><span data-h="e"></span><span data-h="se"></span><span data-h="s"></span><span data-h="sw"></span><span data-h="w"></span></div></div></div>`;
+      m.appendChild(box);
+      const stg = box.querySelector('.tcr-stage'), rect = box.querySelector('.tcr-rect'), pimg = stg.querySelector('img');
+      let c = { l: 0, t: 0, r: 1, b: 1 };
+      const paint = () => { rect.style.left = c.l * 100 + '%'; rect.style.top = c.t * 100 + '%'; rect.style.width = (c.r - c.l) * 100 + '%'; rect.style.height = (c.b - c.t) * 100 + '%'; };
+      paint();
+      const MIN = 0.04;
+      stg.addEventListener('pointerdown', ev => {
+        const h = ev.target.dataset && ev.target.dataset.h, inRect = ev.target === rect;
+        if (!h && !inRect) return;
+        ev.preventDefault(); ev.stopPropagation();
+        const r0 = pimg.getBoundingClientRect(), sx = ev.clientX, sy = ev.clientY, o = { ...c };
+        const mv = e2 => {
+          const dx = (e2.clientX - sx) / r0.width, dy = (e2.clientY - sy) / r0.height;
+          if (inRect) { const w = o.r - o.l, hh = o.b - o.t; c.l = Math.min(1 - w, Math.max(0, o.l + dx)); c.t = Math.min(1 - hh, Math.max(0, o.t + dy)); c.r = c.l + w; c.b = c.t + hh; }
+          else {
+            if (h.includes('w')) c.l = Math.min(o.r - MIN, Math.max(0, o.l + dx));
+            if (h.includes('e')) c.r = Math.max(o.l + MIN, Math.min(1, o.r + dx));
+            if (h.includes('n')) c.t = Math.min(o.b - MIN, Math.max(0, o.t + dy));
+            if (h.includes('s')) c.b = Math.max(o.t + MIN, Math.min(1, o.b + dy));
+          }
+          paint();
+        };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      });
+      box.addEventListener('click', async e => {
+        const k = e.target.dataset && e.target.dataset.tcr; if (!k) return;
+        if (k === 'reset') { c = { l: 0, t: 0, r: 1, b: 1 }; paint(); return; }
+        if (k === 'cancel') { box.remove(); return; }
+        if (c.l < 0.002 && c.t < 0.002 && c.r > 0.998 && c.b > 0.998) { box.remove(); return; }
+        e.target.disabled = true; e.target.textContent = 'Cutting…';
+        try {
+          const assets = await bkAssets(); if (!assets) throw new Error('Not connected yet');
+          const sx = Math.round(c.l * im.naturalWidth), sy = Math.round(c.t * im.naturalHeight), sw = Math.max(1, Math.round((c.r - c.l) * im.naturalWidth)), sh = Math.max(1, Math.round((c.b - c.t) * im.naturalHeight));
+          const cv = document.createElement('canvas'); cv.width = sw; cv.height = sh; cv.getContext('2d').drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh);
+          const bl = await new Promise(r => cv.toBlob(r, 'image/png'));
+          const up = await assets.upload(bl, upName(`${b.name} - part ${Date.now()} (cut).png`)); bkUrlCache[up.id] = up.url; uploadedHere.add(up.id);
+          const W = NW, H = NH, oldW = L.w, oldAr = L.ar;
+          L.x += c.l * oldW; L.y += c.t * oldW * oldAr * W / H;
+          L.w = oldW * (c.r - c.l); L.ar = sh / sw; L.a = up.id;
+          el.querySelector('img').src = bkUrl(L.a);
+          box.remove(); touch(); draw(); toast('Cropped ✓ (Undo brings it back)');
+        } catch (err) { toastErr('Crop', err); e.target.disabled = false; e.target.textContent = '✓ Done'; }
+      });
     };
     const bindLayer = (el, L) => {
       el.querySelector('.tx-r').addEventListener('pointerdown', ev => {
