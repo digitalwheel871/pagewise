@@ -4271,7 +4271,8 @@ function renderElement(el) {
 }
 function renderElementRaw(el) {
   const sel = (el.id === selectedId ? 'selected' : '') + (el.underLines ? ' under-lines' : '');
-  const chrome = `<div class="el-chrome"><button class="chrome-btn chrome-dup" data-dupel="${el.id}" title="Duplicate (a copy goes right under it)">⧉</button><button class="chrome-btn chrome-del" data-del="${el.id}" title="Delete">✕</button></div>`;
+  const chrome = `<div class="el-chrome img-chrome"><button class="chrome-btn img-more" data-imgmenu="${el.id}" title="More">▾</button>
+        <div class="img-menu" hidden><button data-imgact="dup">⧉ Duplicate</button><button data-imgact="del" class="danger">✕ Delete</button></div></div>`;
 
   if (el.type === 'text') {
     return `<div class="el-wrap ${sel}" data-el="${el.id}" style="left:${el.x}px; top:${el.y}px; width:${el.width}px;">
