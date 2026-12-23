@@ -373,6 +373,7 @@
   .ph-empty { grid-column: 1 / -1; text-align: center; color: var(--text-2); padding: 50px 10px; border: 1.5px dashed var(--line); border-radius: 14px; }
   .ph-view { max-width: 100%; max-height: 52vh; display: block; margin: 0 auto 12px; border-radius: 10px; }
   .modal.wide { width: min(620px, 100%); }
+  .modal.wide.big { width: min(1100px, 96vw); }
   #dropOverlay { position: fixed; inset: 0; z-index: 9999; display: none; align-items: center; justify-content: center; background: rgba(15,22,18,.72); padding: 20px; }
   #dropOverlay.show { display: flex; }
   #dropOverlay.to-ai { padding-right: calc(min(420px, 100vw) + 20px); }
@@ -1087,6 +1088,19 @@
   .bk-cap { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-2); padding: 4px 3px 0; }
   .bk-cap b { color: #9cb8ff; }
   .bk-cap i { color: var(--text-3); font-style: normal; }
+  .tx-bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:10px; }
+  .tx-bar .sw { width:24px; height:24px; border-radius:50%; border:2px solid rgba(255,255,255,.25); cursor:pointer; padding:0; }
+  .tx-bar .sw.on { outline:2px solid #fff; outline-offset:2px; }
+  .tx-bar .sep { width:1px; height:24px; background:var(--line); margin:0 4px; }
+  .tx-bar button.on { background:#7a5cf0; color:#fff; }
+  .tx-stage-wrap { background:#111; border-radius:10px; padding:10px; display:flex; justify-content:center; overflow:auto; max-height:68vh; }
+  .tx-stage { position:relative; display:inline-block; line-height:0; user-select:none; touch-action:none; }
+  .tx-stage img { display:block; max-width:min(1000px, 86vw); max-height:64vh; width:auto; height:auto; pointer-events:none; }
+  .tx-layer { position:absolute; line-height:1.25; white-space:pre-wrap; cursor:move; padding:.15em .35em; border-radius:.25em; border:1.5px dashed transparent; min-width:1em; font-family:Inter, 'Segoe UI', Tahoma, sans-serif; }
+  .tx-layer.sel { border-color:#7a9cff; }
+  .tx-layer .tx-t { outline:none; cursor:text; display:inline-block; min-width:.5em; }
+  .tx-layer .tx-h { position:absolute; right:-9px; bottom:-9px; width:16px; height:16px; border-radius:50%; background:#7a9cff; border:2px solid #fff; cursor:nwse-resize; display:none; }
+  .tx-layer.sel .tx-h { display:block; }
   .bk-zoom-img { max-height: 70vh; overflow: auto; background: #fff; border-radius: 8px; text-align: center; }
   .bk-zoom-img canvas { max-width: 100%; height: auto; }
   .bk-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
@@ -8200,7 +8214,7 @@ function openPhoto(id) {
   });
 }
 // wide modal helper
-(function () { const md = document.getElementById('modal'); new MutationObserver(() => { if (!md.querySelector('.modal-wide-mark')) md.classList.remove('wide'); }).observe(md, { childList: true }); })();
+(function () { const md = document.getElementById('modal'); new MutationObserver(() => { if (!md.querySelector('.modal-wide-mark')) md.classList.remove('wide', 'big'); }).observe(md, { childList: true }); })();
 
 document.getElementById('phUpload').addEventListener('click', () => document.getElementById('phFile').click());
 document.getElementById('phFile').addEventListener('change', e => { addPhotoFiles(e.target.files); e.target.value = ''; });
@@ -9720,7 +9734,7 @@ function bkChooseThen(kind) {
         b.imgs = b.imgs.filter((_, i) => !set.has(i));
         bkSel = new Set(); bkSyncImg(b); save(); closeModal(); bkRender();
         toast(gone.length === 1 ? 'Picture deleted' : gone.length + ' pictures deleted');
-        const assets = await bkAssets(); if (assets) for (const x of gone) { try { await assets.delete(x.a); } catch (e) {} }
+        const assets = await bkAssets(); if (assets) for (const x of gone) { for (const id of new Set([x.a, x.orig].filter(Boolean))) { try { await assets.delete(id); } catch (e) {} } }
         return;
       }
       bkSel = new Set(pick); closeModal(); bkPaintSel(); bkProgress(0.01, 'Getting ready…'); setTimeout(() => bkAct(kind), 40);
@@ -9795,6 +9809,148 @@ async function bkAct(kind) {
   finally { bkBusy = false; bkProgress(); }
 }
 // ---------- look closer at one page (and give it its book page number) ----------
+// ---------- ✏️ Write on a picture (like Canva / Snap) ----------
+const TX_COLORS = ['#ffffff', '#111111', '#ffd400', '#ff3b30', '#2f7bff', '#22c55e', '#a855f7', '#ff8a00'];
+function txDraw(ctx, L, W, H) {
+  const fs = Math.max(6, L.fs * W), pad = fs * 0.35;
+  ctx.save();
+  ctx.font = `${L.bold ? 700 : 500} ${fs}px Inter, 'Segoe UI', Tahoma, sans-serif`;
+  ctx.textBaseline = 'top';
+  const rtl = /[\u0590-\u08FF]/.test(L.t);
+  ctx.direction = rtl ? 'rtl' : 'ltr';
+  const lines = String(L.t).split('\n'), lh = fs * 1.25;
+  const w = Math.max(...lines.map(t => ctx.measureText(t).width)) + pad * 2, h = lines.length * lh + pad * 0.6;
+  const x = L.x * W, y = L.y * H;
+  if (L.style === 'box') { ctx.fillStyle = L.bg || '#000'; const r = fs * 0.25; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); ctx.fill(); }
+  lines.forEach((t, k) => {
+    const tw = ctx.measureText(t).width, tx = rtl ? x + w - pad : x + pad, ty = y + pad * 0.3 + k * lh + fs * 0.08;
+    ctx.textAlign = rtl ? 'right' : 'left';
+    if (L.style === 'outline') { ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.16; ctx.strokeStyle = L.bg || '#000'; ctx.strokeText(t, tx, ty); }
+    ctx.fillStyle = L.color; ctx.fillText(t, tx, ty);
+  });
+  ctx.restore();
+}
+async function bkWrite(b, i) {
+  const pic = b.imgs[i]; if (!pic) return;
+  const base = pic.orig || pic.a;
+  let layers = JSON.parse(JSON.stringify(pic.layers || []));
+  let sel = null, color = '#ffffff', bg = '#000000', style = 'box', bold = true;
+  closeModal();
+  openModal(`<div class="modal-wide-mark"></div>
+    <h2 style="margin:0 0 8px;">✏️ Write on the picture</h2>
+    <div class="tx-bar">
+      <button class="btn-yellow" id="txAdd">＋ Text</button><span class="sep"></span>
+      <span class="layer-hint">Text</span>${TX_COLORS.map(c => `<button class="sw" data-txc="${c}" style="background:${c}"></button>`).join('')}<span class="sep"></span>
+      <button class="btn-soft" data-txs="plain" title="Just the text">Aa</button>
+      <button class="btn-soft" data-txs="box" title="Text on a board">▭ Board</button>
+      <button class="btn-soft" data-txs="outline" title="Text with an outline">◌ Outline</button>
+      <span class="layer-hint">Board</span>${TX_COLORS.map(c => `<button class="sw" data-txb="${c}" style="background:${c}"></button>`).join('')}<span class="sep"></span>
+      <button class="btn-soft" id="txBold"><b>B</b></button>
+      <button class="btn-soft" id="txSmall" title="Smaller">A−</button><button class="btn-soft" id="txBig" title="Bigger">A+</button>
+      <button class="btn-soft" id="txDel" style="color:#f0a49a;">🗑</button>
+    </div>
+    <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""></div></div>
+    <p class="layer-hint" style="margin:8px 0 0;">Tap <b>＋ Text</b>, type, then drag it where you want. Drag the blue dot to make it bigger or smaller.</p>
+    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="txSave">Save</button></div>`, m => {
+    document.getElementById('modal').classList.add('wide', 'big');
+    const st = m.querySelector('#txStage'), img = m.querySelector('#txImg');
+    img.src = bkUrl(base);
+    const paintBar = () => {
+      const L = layers.find(l => l.id === sel);
+      const cur = L || { color, bg, style, bold };
+      m.querySelectorAll('[data-txc]').forEach(x => x.classList.toggle('on', x.dataset.txc === cur.color));
+      m.querySelectorAll('[data-txb]').forEach(x => x.classList.toggle('on', x.dataset.txb === cur.bg));
+      m.querySelectorAll('[data-txs]').forEach(x => x.classList.toggle('on', x.dataset.txs === cur.style));
+      m.querySelector('#txBold').classList.toggle('on', !!cur.bold);
+    };
+    const styleEl = (el, L) => {
+      const W = st.clientWidth || 1, H = st.clientHeight || 1;
+      el.style.left = L.x * W + 'px'; el.style.top = L.y * H + 'px';
+      el.style.fontSize = Math.max(6, L.fs * W) + 'px'; el.style.color = L.color; el.style.fontWeight = L.bold ? 700 : 500;
+      el.style.background = L.style === 'box' ? L.bg : 'transparent';
+      el.style.webkitTextStroke = ''; el.style.textShadow = L.style === 'outline' ? [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0]].map(([a, c]) => `${a * 0.06}em ${c * 0.06}em 0 ${L.bg}`).join(',') : 'none';
+      el.classList.toggle('sel', L.id === sel);
+    };
+    const draw = () => {
+      st.querySelectorAll('.tx-layer').forEach(e => { if (!layers.some(l => l.id === e.dataset.id)) e.remove(); });
+      layers.forEach(L => {
+        let el = st.querySelector(`.tx-layer[data-id="${L.id}"]`);
+        if (!el) {
+          el = document.createElement('div'); el.className = 'tx-layer'; el.dataset.id = L.id; el.dir = 'auto';
+          el.innerHTML = '<span class="tx-t" contenteditable="true" spellcheck="false"></span><span class="tx-h"></span>';
+          el.querySelector('.tx-t').textContent = L.t; st.appendChild(el);
+          el.querySelector('.tx-t').addEventListener('input', ev => { L.t = ev.target.innerText.replace(/\n$/, ''); });
+          bindLayer(el, L);
+        }
+        styleEl(el, L);
+      });
+      paintBar();
+    };
+    const bindLayer = (el, L) => {
+      el.addEventListener('pointerdown', ev => {
+        if (ev.target.classList.contains('tx-h')) return;
+        sel = L.id; draw();
+        const sx = ev.clientX, sy = ev.clientY, ox = L.x, oy = L.y, W = st.clientWidth, H = st.clientHeight; let moved = false;
+        const mv = e2 => {
+          const dx = e2.clientX - sx, dy = e2.clientY - sy;
+          if (!moved && Math.hypot(dx, dy) < 4) return;
+          if (!moved) { moved = true; document.activeElement && document.activeElement.blur && document.activeElement.blur(); }
+          e2.preventDefault();
+          L.x = Math.min(0.98, Math.max(-0.3, ox + dx / W)); L.y = Math.min(0.98, Math.max(-0.05, oy + dy / H)); styleEl(el, L);
+        };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (!moved && !ev.target.closest('.tx-t')) { const t = el.querySelector('.tx-t'); t.focus(); } };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+        if (!ev.target.closest('.tx-t')) ev.preventDefault();
+      });
+      el.querySelector('.tx-h').addEventListener('pointerdown', ev => {
+        ev.preventDefault(); ev.stopPropagation(); sel = L.id; draw();
+        const sx = ev.clientX, sy = ev.clientY, of = L.fs, W = st.clientWidth, h0 = el.offsetHeight || 1;
+        const mv = e2 => { const d = ((e2.clientX - sx) + (e2.clientY - sy)) / 2; L.fs = Math.min(0.5, Math.max(0.01, of * (1 + d / h0))); styleEl(el, L); };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      });
+    };
+    const withSel = f => { const L = layers.find(l => l.id === sel); if (L) { f(L); draw(); } };
+    img.addEventListener('load', draw);
+    new ResizeObserver(draw).observe(st);
+    st.addEventListener('pointerdown', e => { if (e.target === st || e.target === img) { sel = null; draw(); } });
+    m.querySelector('#txAdd').addEventListener('click', () => {
+      const L = { id: 't' + Date.now(), t: 'اكتب هنا', x: 0.1, y: 0.1 + 0.08 * (layers.length % 8), fs: 0.06, color, bg, style, bold };
+      layers.push(L); sel = L.id; draw();
+      const t = st.querySelector(`.tx-layer[data-id="${L.id}"] .tx-t`); t.focus(); document.getSelection().selectAllChildren(t);
+    });
+    m.querySelectorAll('[data-txc]').forEach(x => x.addEventListener('click', () => { color = x.dataset.txc; withSel(L => L.color = color); paintBar(); }));
+    m.querySelectorAll('[data-txb]').forEach(x => x.addEventListener('click', () => { bg = x.dataset.txb; withSel(L => { L.bg = bg; if (L.style === 'plain') L.style = 'box'; }); if (style === 'plain') style = 'box'; paintBar(); }));
+    m.querySelectorAll('[data-txs]').forEach(x => x.addEventListener('click', () => { style = x.dataset.txs; withSel(L => L.style = style); paintBar(); }));
+    m.querySelector('#txBold').addEventListener('click', () => { bold = !bold; withSel(L => L.bold = !L.bold); paintBar(); });
+    m.querySelector('#txSmall').addEventListener('click', () => withSel(L => L.fs = Math.max(0.01, L.fs / 1.15)));
+    m.querySelector('#txBig').addEventListener('click', () => withSel(L => L.fs = Math.min(0.5, L.fs * 1.15)));
+    m.querySelector('#txDel').addEventListener('click', () => { layers = layers.filter(l => l.id !== sel); sel = null; draw(); });
+    m.addEventListener('keydown', e => { if ((e.key === 'Delete') && sel && !(e.target.closest && e.target.closest('.tx-t'))) { layers = layers.filter(l => l.id !== sel); sel = null; draw(); } });
+    m.querySelector('#txSave').addEventListener('click', async () => {
+      const btn = m.querySelector('#txSave'); btn.disabled = true; btn.textContent = 'Saving…';
+      try {
+        const assets = await bkAssets(); if (!assets) throw new Error('Not connected yet');
+        layers = layers.filter(l => String(l.t).trim());
+        const im = await bkImgEl(bkUrl(base));
+        const W = im.naturalWidth, H = im.naturalHeight;
+        const c = document.createElement('canvas'); c.width = W; c.height = H;
+        const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.drawImage(im, 0, 0);
+        try { await document.fonts.ready; } catch (e) {}
+        layers.forEach(L => txDraw(ctx, L, W, H));
+        const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+        const prev = pic.a;
+        if (layers.length) {
+          const up = await assets.upload(blob, upName(`${b.name} - picture ${i + 1} (with text).png`)); bkUrlCache[up.id] = up.url;
+          pic.orig = base; pic.a = up.id; pic.layers = layers; pic.size = blob.size;
+        } else { pic.a = base; delete pic.orig; delete pic.layers; }
+        bkSyncImg(b); save(); closeModal(); bkRender(); toast('Saved ✓');
+        if (prev !== base && prev !== pic.a) { try { await assets.delete(prev); } catch (e) {} }
+      } catch (e) { console.error(e); btn.disabled = false; btn.textContent = 'Save'; toastErr('Save', e); }
+    });
+    if (!layers.length) setTimeout(() => m.querySelector('#txAdd').click(), 200);
+  });
+}
 async function bkZoom(i) {
   const b = books.find(x => x.id === bkOpenId); if (!b) return;
   const show = async () => {
@@ -9813,11 +9969,12 @@ async function bkZoom(i) {
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
       <label class="layer-hint" style="display:flex; gap:6px; align-items:center;">Book page number <input id="bkLabel" style="width:70px; padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:var(--bg-2); color:var(--text);"></label>
       <button class="btn-soft" id="bkSame" title="This page continues the page before it">Same as the page before</button>
-      ${b.kind === 'images' ? '<button class="btn-soft" id="bkRemove" style="color:#f0a49a;">🗑 Remove this page</button>' : ''}
+      ${b.kind === 'images' ? '<button class="btn-yellow" id="bkWrite">✏️ Write on it</button><button class="btn-soft" id="bkCopyOne">📋 Copy</button><button class="btn-soft" id="bkRemove" style="color:#f0a49a;">🗑 Remove this page</button>' : ''}
       <span style="flex:1"></span>
       <button class="btn-yellow" id="bkZoomPick"></button>
     </div>
     <div class="modal-actions"><button class="btn-soft" data-close>Close</button></div>`, m => {
+    document.getElementById('modal').classList.add('wide', 'big');
     show();
     m.addEventListener('click', e => {
       const z = e.target.closest('[data-bkz]'); if (z) { const n = i + +z.dataset.bkz; if (n >= 0 && n < b.pages) { i = n; show(); } return; }
@@ -9830,13 +9987,32 @@ async function bkZoom(i) {
     };
     m.querySelector('#bkLabel').addEventListener('change', e => setLab(e.target.value));
     m.querySelector('#bkSame').addEventListener('click', () => { const prev = b.labels && b.labels[i - 1]; if (prev == null) { toast('The page before has no number yet'); return; } setLab(prev); m.querySelector('#bkLabel').value = prev; toast('Same book page as the one before'); });
+    const wr = m.querySelector('#bkWrite');
+    if (wr) wr.addEventListener('click', () => bkWrite(b, i));
+    const cp = m.querySelector('#bkCopyOne');
+    if (cp) cp.addEventListener('click', async () => {
+      try { const c = await bkRenderPage(b, i); const blob = await new Promise(r => c.toBlob(r, 'image/png')); await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Copied — paste it anywhere with Ctrl+V'); }
+      catch (e) { toast('Your browser did not allow copying the picture'); }
+    });
+    // drag the picture out of the site (to your desktop or a folder)
+    const zi = m.querySelector('#bkZoomImg');
+    zi.setAttribute('draggable', 'true'); zi.title = 'Drag the picture out to your desktop or a folder';
+    zi.addEventListener('pointerenter', async () => {
+      if (zi._u && zi._i === i) return;
+      try { const c = await bkRenderPage(b, i); const bl = await new Promise(r => c.toBlob(r, 'image/png')); zi._u = URL.createObjectURL(bl); zi._i = i; } catch (e) {}
+    });
+    zi.addEventListener('dragstart', e => {
+      if (!zi._u || zi._i !== i) { e.preventDefault(); toast('Getting the picture ready — drag it again in a second'); return; }
+      try { e.dataTransfer.setData('DownloadURL', `image/png:${(b.name || 'picture').replace(/:/g, '-')} ${i + 1}.png:${zi._u}`); } catch (err) {}
+      e.dataTransfer.effectAllowed = 'copy';
+    });
     const rm = m.querySelector('#bkRemove');
     if (rm) rm.addEventListener('click', async () => {
       if (!confirm('Remove this page from the book?')) return;
       const [gone] = b.imgs.splice(i, 1);
       bkSel = new Set([...bkSel].filter(k => k !== i).map(k => k > i ? k - 1 : k));
       bkSyncImg(b); save(); bkRenderBook(b);
-      const assets = await bkAssets(); if (assets && gone) { try { await assets.delete(gone.a); } catch (e) {} }
+      const assets = await bkAssets(); if (assets && gone) { for (const id of new Set([gone.a, gone.orig].filter(Boolean))) { try { await assets.delete(id); } catch (e) {} } }
       if (!b.pages) { closeModal(); return; }
       if (i >= b.pages) i = b.pages - 1; show(); toast('Page removed');
     });
@@ -9906,7 +10082,7 @@ async function bkDeletePicked() {
       b.imgs = b.imgs.filter((_, i) => !set.has(i));
       bkSel = new Set(); bkSyncImg(b); save(); closeModal(); bkRender();
       toast(gone.length > 1 ? gone.length + ' pictures deleted' : 'Picture deleted');
-      const assets = await bkAssets(); if (assets) for (const x of gone) { try { await assets.delete(x.a); } catch (e) {} }
+      const assets = await bkAssets(); if (assets) for (const x of gone) { for (const id of new Set([x.a, x.orig].filter(Boolean))) { try { await assets.delete(id); } catch (e) {} } }
     });
   });
 }
