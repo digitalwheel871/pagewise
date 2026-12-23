@@ -6145,7 +6145,10 @@ function attachHandlers(p) {
       // put the new item below what's already on the page, so nothing gets covered
       const elH = e => { const w = document.querySelector(`[data-el="${e.id}"]`); return w && w.offsetHeight ? w.offsetHeight : elH0(e); };
       const elH0 = e => e.type === 'box' || e.type === 'chart' ? e.height : e.type === 'image' ? e.width * 0.75 : e.type === 'table' ? e.rows * e.cellH : (e.type === 'line' || e.type === 'arrow') ? 50 : 40;
-      if (p.elements.length) el.y = Math.max(...p.elements.map(e => (e.y || 0) + elH(e))) + 24;
+      // empty text boxes left behind ("Write here…") are cleared, so the new one goes on the next line after what you wrote
+      const blankTxt = e => e.type === 'text' && !String(e.text || '').replace(/Write here\.\.\./, '').trim() && !(e.html && e.html.replace(/<[^>]*>/g, '').trim());
+      if (el.type === 'text') p.elements = p.elements.filter(e => !blankTxt(e));
+      if (p.elements.length) el.y = Math.max(...p.elements.map(e => (e.y || 0) + elH(e))) + (el.type === 'text' ? 8 : 24);
       if (nbRtl()) {   // the note starts from the right
         if (el.type === 'text') el.align = 'right';
         el.x = nbStartX(el.type === 'table' ? el.cols * el.cellW : el.width || el.length || 160);
