@@ -1622,7 +1622,7 @@
 
       <div id="nbEditor">
       <div class="nb-head">
-        <a class="back-link" href="#notebook">&larr; All notebooks</a>
+        <a class="back-link" id="nbBackLink" href="#notebook">&larr; All notebooks</a>
         <div class="nb-title-row">
           <input type="text" class="nb-title-input" id="nbTitle" placeholder="Notebook title" maxlength="80" title="Click to rename">
           <button class="nb-pin nb-set" id="nbSetBtn" title="Show / hide the settings panel">⚙ Settings</button>
@@ -1644,6 +1644,7 @@
         <span style="flex:1;"></span>
         <span class="sync-state" data-sync></span>
         <button class="nav-btn" id="saveProjectBtn">Save project</button>
+        <button class="nav-btn" id="docSaveBtn" hidden style="background:#e3b341; color:#2a2410; border-color:#e3b341; font-weight:700;">📄 Save as PDF</button>
         <button class="nav-btn" id="downloadPdfBtn">Download as PDF</button>
       </div>
 
@@ -2321,7 +2322,7 @@ function splitForRemote() {
     secNames,
     pdfFolders,
     pdfFiles,
-    notebooks: notebooks.map(n => ({ id: n.id, title: n.title, ...(n.color ? { color: n.color } : {}), ...((n.bookmarks && n.bookmarks.length) ? { bookmarks: n.bookmarks } : {}), ...((n.phrases && n.phrases.length) ? { phrases: n.phrases } : {}), ...(n.lastPage ? { lastPage: n.lastPage } : {}), pageIds: n.pages.map(p => p.id) }))
+    notebooks: notebooks.map(n => ({ id: n.id, title: n.title, ...(n.color ? { color: n.color } : {}), ...((n.bookmarks && n.bookmarks.length) ? { bookmarks: n.bookmarks } : {}), ...((n.phrases && n.phrases.length) ? { phrases: n.phrases } : {}), ...(n.lastPage ? { lastPage: n.lastPage } : {}), ...(n.doc ? { doc: n.doc } : {}), pageIds: n.pages.map(p => p.id) }))
   };
   bgRecent.forEach(id => { if (bgImages[id]) docs['bgimg-' + id] = { src: bgImages[id] }; });
   photos.forEach(p => { if (photoData[p.id]) docs['ph-' + p.id] = { src: photoData[p.id] }; });
@@ -2406,7 +2407,7 @@ function hydrateFromRemote(docsById) {
   const take = id => { const p = byId[id]; delete byId[id]; return p; };
   let nbs = [];
   if (prof && Array.isArray(prof.notebooks)) {
-    nbs = prof.notebooks.map(n => ({ ...(n.bookmark && !n.bookmarks ? { bookmarks: [n.bookmark] } : {}), id: n.id, title: n.title || '', ...(n.color ? { color: n.color } : {}), ...((n.bookmarks && n.bookmarks.length) ? { bookmarks: n.bookmarks } : {}), ...((n.phrases && n.phrases.length) ? { phrases: n.phrases } : {}), ...(n.lastPage ? { lastPage: n.lastPage } : {}), pages: (n.pageIds || []).map(take).filter(Boolean) }));
+    nbs = prof.notebooks.map(n => ({ ...(n.bookmark && !n.bookmarks ? { bookmarks: [n.bookmark] } : {}), id: n.id, title: n.title || '', ...(n.color ? { color: n.color } : {}), ...((n.bookmarks && n.bookmarks.length) ? { bookmarks: n.bookmarks } : {}), ...((n.phrases && n.phrases.length) ? { phrases: n.phrases } : {}), ...(n.lastPage ? { lastPage: n.lastPage } : {}), ...(n.doc ? { doc: n.doc } : {}), pages: (n.pageIds || []).map(take).filter(Boolean) }));
   } else if (prof && Array.isArray(prof.pageOrder) && prof.pageOrder.length) {
     nbs = [{ id: 'n' + Date.now(), title: 'French for Beginners – Grammar', pages: prof.pageOrder.map(take).filter(Boolean) }];
   }
@@ -2999,14 +3000,14 @@ function currentSection() {
   if (h.startsWith('nb-')) return 'notebook';
   if (h.startsWith('fd-')) return 'photos';
   if (h.startsWith('fl-')) return 'files';
-  if (h.startsWith('bk-') || h.startsWith('bkpf-') || h === 'bkpdf' || h === 'bkimg') return 'books';
+  if (h.startsWith('bk-') || h.startsWith('bkpf-') || h === 'bkpdf' || h === 'bkimg' || h === 'bknotes') return 'books';
   return SECTIONS.some(s => s.go === h) ? h : 'home';
 }
 
 function notebookSubList() {
   const h = location.hash.slice(1);
   return `<div class="sub-list">
-    ${notebooks.map(n => `<div class="sub-row"><button class="sub-item ${h === 'nb-' + n.id ? 'active' : ''}" data-opennb="${n.id}" title="${escapeHtml(n.title)}" dir="auto">${escapeHtml(n.title || 'Untitled notebook')}</button><button class="dots" data-itemmenu="notebook:${n.id}" title="More" aria-label="More options">⋮</button></div>`).join('')}
+    ${notebooks.filter(n => !n.doc).map(n => `<div class="sub-row"><button class="sub-item ${h === 'nb-' + n.id ? 'active' : ''}" data-opennb="${n.id}" title="${escapeHtml(n.title)}" dir="auto">${escapeHtml(n.title || 'Untitled notebook')}</button><button class="dots" data-itemmenu="notebook:${n.id}" title="More" aria-label="More options">⋮</button></div>`).join('')}
     <button class="sub-item add" data-newnb>+ New notebook</button>
   </div>`;
 }
@@ -3019,7 +3020,7 @@ function saveUi() { try { localStorage.setItem(UI_KEY, JSON.stringify({ expanded
 
 // Sections that have things inside them, shown under a ⌄ arrow
 const SUB_LISTS = {
-  notebook: { html: notebookSubList, count: () => notebooks.length },
+  notebook: { html: notebookSubList, count: () => notebooks.filter(n => !n.doc).length },
 };
 const CHEV = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
 
@@ -3118,17 +3119,17 @@ function route() {
   const app = document.getElementById('viewApp');
   document.getElementById('toolsMenu').classList.remove('open');
   const TOOL_VIEWS = { 'images-pdf': 'img2pdfMode', 'photos': 'photosMode', 'files': 'filesMode', 'sticker-text': 'stickerMode', 'audio': 'audioMode', 'books': 'booksMode' };
-  if (h === 'notebook' || h.startsWith('nb-') || h.startsWith('fd-') || h.startsWith('fl-') || h.startsWith('bk-') || h.startsWith('bkpf-') || h === 'bkpdf' || h === 'bkimg' || TOOL_VIEWS[h]) {
+  if (h === 'notebook' || h.startsWith('nb-') || h.startsWith('fd-') || h.startsWith('fl-') || h.startsWith('bk-') || h.startsWith('bkpf-') || h === 'bkpdf' || h === 'bkimg' || h === 'bknotes' || TOOL_VIEWS[h]) {
     home.classList.remove('active');
     app.classList.add('active');
-    const view = h.startsWith('fd-') ? 'photos' : h.startsWith('fl-') ? 'files' : (h.startsWith('bk-') || h.startsWith('bkpf-') || h === 'bkpdf' || h === 'bkimg') ? 'books' : h;
+    const view = h.startsWith('fd-') ? 'photos' : h.startsWith('fl-') ? 'files' : (h.startsWith('bk-') || h.startsWith('bkpf-') || h === 'bkpdf' || h === 'bkimg' || h === 'bknotes') ? 'books' : h;
     const nb = !TOOL_VIEWS[view];
     Object.entries(TOOL_VIEWS).forEach(([k, el]) => { document.getElementById(el).style.display = k === view ? '' : 'none'; });
     if (view === 'photos') { photosFolder = h.startsWith('fd-') ? h.slice(3) : null; renderPhotos(); }
     if (view === 'sticker-text') stRender();
     if (view === 'audio') auRender(); else auStop();
     if (view === 'books') {
-      bkView = h.startsWith('bk-') ? 'book' : (h === 'bkpdf' || h.startsWith('bkpf-')) ? 'pdf' : h === 'bkimg' ? 'pics' : 'home';
+      bkView = h.startsWith('bk-') ? 'book' : (h === 'bkpdf' || h.startsWith('bkpf-')) ? 'pdf' : h === 'bkimg' ? 'pics' : h === 'bknotes' ? 'notes' : 'home';
       bkPdfFolder = h.startsWith('bkpf-') ? h.slice(5) : null;
       const nid = h.startsWith('bk-') ? h.slice(3) : null; if (nid !== bkOpenId) { bkSel = new Set(); bkLast = null; const nb2 = nid && books.find(x => x.id === nid); bkMode = nb2 && nb2.labels && Object.keys(nb2.labels).length ? 'book' : 'file'; } bkOpenId = nid; bkRender(); }
     if (view === 'files') { filesFolder = h.startsWith('fl-') ? h.slice(3) : null; renderFiles(); }
@@ -3224,7 +3225,7 @@ function promptNewNotebook() {
 
 function renderLibrary() {
   const lib = document.getElementById('nbLibrary');
-  const cards = notebooks.map(n => `
+  const cards = notebooks.filter(n => !n.doc).map(n => `
     <div class="nb-card-wrap">
       <button class="nb-card" data-opennb="${n.id}"${n.color ? ` style="background:${n.color}; border-color:${n.color};"` : ''}>
         <span class="mini-ico" style="width:36px; height:36px; border-radius:10px; background:#3f4659; color:#a99cf0;">${TOOLS[0].icon}</span>
@@ -3235,7 +3236,7 @@ function renderLibrary() {
     </div>`).join('');
   lib.innerHTML = `
     <div class="lib-head"><h1>Notebooks</h1></div>
-    ${notebooks.length ? '' : '<div class="lib-empty">No notebooks yet — create your first one.</div>'}
+    ${notebooks.some(n => !n.doc) ? '' : '<div class="lib-empty">No notebooks yet — create your first one.</div>'}
     <div class="lib-grid">
       ${cards}
       <button class="nb-card new" data-newnb><span class="plus">+</span>New notebook</button>
@@ -3269,6 +3270,7 @@ function _unusedOldDelete(nb) {
       notebooks = notebooks.filter(n => n.id !== nb.id);
       closeModal();
       save();
+      if (nb.doc) { location.hash = 'bknotes'; toast('Note deleted'); return; }
       goTo('notebook');
       toast('Notebook deleted');
     });
@@ -3646,6 +3648,11 @@ function renderInner() {
   const prevBtn = document.getElementById('prevBtn');
   const nextBtn = document.getElementById('nextBtn');
 
+  const isDoc = !!nb.doc;
+  if (isDoc) {   // a note: no index — just its pages
+    if (!pages.length) pages.push(newPage());
+    if (current < 1) current = 1;
+  }
   if (current > pages.length) current = pages.length;
   prevBtn.disabled = current === 0;
   nextBtn.disabled = current >= pages.length;
@@ -3660,7 +3667,13 @@ function renderInner() {
   document.getElementById('openStartBtn').style.display = current === 0 && pages.length ? '' : 'none';
   indicator.style.display = current === 0 && pages.length ? 'none' : '';
   const bmT = document.getElementById('bmToggle');
-  bmT.style.display = current > 0 ? '' : 'none';
+  bmT.style.display = current > 0 && !isDoc ? '' : 'none';
+  if (isDoc) { prevBtn.disabled = current <= 1; document.getElementById('indexBtn').style.display = 'none'; }
+  { const bl = document.getElementById('nbBackLink'); bl.href = isDoc ? '#bknotes' : '#notebook'; bl.innerHTML = isDoc ? '&larr; All notes' : '&larr; All notebooks'; }
+  document.getElementById('docSaveBtn').hidden = !isDoc;
+  document.getElementById('downloadPdfBtn').style.display = isDoc ? 'none' : '';
+  document.getElementById('deleteNbBtn').textContent = isDoc ? 'Delete note' : 'Delete notebook';
+  document.getElementById('pinNbBtn').style.display = isDoc ? 'none' : '';
   if (current > 0) {
     const on = nb.bookmarks.includes(pages[current - 1].id);
     bmT.classList.toggle('on', on);
@@ -3676,7 +3689,7 @@ function renderInner() {
   const bar = document.getElementById('bmBar');
   const marks = pages.map((x, i) => nb.bookmarks.includes(x.id) ? i : -1).filter(i => i >= 0);
   if (!Array.isArray(nb.phrases)) nb.phrases = [];
-  bar.hidden = false;   // always there: Saved pages (left) · Saved phrases (right)
+  bar.hidden = isDoc;   // always there (notebooks): Saved pages (left) · Saved phrases (right)
   document.getElementById('savedPagesCount').textContent = marks.length;
   document.getElementById('phrasesCount').textContent = nb.phrases.length;
 
@@ -4604,7 +4617,7 @@ function renderSettingsPanelInner(p) {
       <div class="ctrl-row"><span>Size</span><input type="range" id="ctrlWidth" min="40" max="600" value="${el.width}"><span>${Math.round(el.width)}px</span></div>
       <div class="ctrl-row"><span>Fade</span><input type="range" id="ctrlOpacity" min="10" max="100" value="${Math.round(el.opacity*100)}"><span>${Math.round(el.opacity*100)}%</span></div>
       ${imgEditHtml(el)}
-      <div class="ctrl-row"><button class="action btn-ghost" id="ctrlChangeImg">Change image</button></div>`;
+      <div class="ctrl-row" style="gap:6px; flex-wrap:wrap;"><button class="action btn-ghost" id="ctrlClearImg" title="Make the picture sharper and easier to read">✨ Clearer</button><button class="action btn-ghost" id="ctrlCopyImg" title="Copy the picture — then press Ctrl+V on any page">📋 Copy</button><button class="action btn-ghost" id="ctrlChangeImg">Change image</button></div>`;
   }
 
   // Layers (like Canva): above / behind the other items — and, for boxes & pictures, above / behind the ruled lines
@@ -4955,6 +4968,31 @@ function renderSettingsPanelInner(p) {
     });
   });
 
+  const clearImgBtn = document.getElementById('ctrlClearImg');
+  if (clearImgBtn) clearImgBtn.addEventListener('click', async () => {
+    if (!el.src) return; if (el.enh) { toast('This picture is already clearer'); return; }
+    clearImgBtn.disabled = true; clearImgBtn.textContent = '✨ Working…';
+    try {
+      const im = await bkImgEl(el.src); const c = bkEnhance(im);
+      pushHistory(); el.src = c.toDataURL('image/jpeg', 0.92); el.enh = true;
+      render(); scheduleSave(); toast('Clearer ✓');
+    } catch (e) { toastErr('Clearer', e); clearImgBtn.disabled = false; clearImgBtn.textContent = '✨ Clearer'; }
+  });
+  const copyImgBtn = document.getElementById('ctrlCopyImg');
+  if (copyImgBtn) copyImgBtn.addEventListener('click', async () => {
+    if (!el.src) return;
+    try {
+      const im = await bkImgEl(el.src), cr = el.crop || {};
+      const sx = im.naturalWidth * (cr.l || 0) / 100, sy = im.naturalHeight * (cr.t || 0) / 100;
+      const sw = im.naturalWidth * (1 - ((cr.l || 0) + (cr.r || 0)) / 100), sh = im.naturalHeight * (1 - ((cr.t || 0) + (cr.b || 0)) / 100);
+      const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+      const x = c.getContext('2d'); const f = imgFilter(el).trim().replace(/^filter:\s*/, '').replace(/;\s*$/, ''); if (f) x.filter = f;
+      x.drawImage(im, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      const png = await new Promise(r => c.toBlob(r, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      toast('Picture copied ✓ — press Ctrl+V on any page');
+    } catch (e) { toast("Couldn't copy here — try again"); }
+  });
   const changeImgBtn = document.getElementById('ctrlChangeImg');
   if (changeImgBtn) changeImgBtn.addEventListener('click', () => {
     document.getElementById('imgFile').dataset.target = el.id;
@@ -6544,6 +6582,26 @@ document.addEventListener('pointerup', () => {
   }
 });
 
+document.getElementById('docSaveBtn').addEventListener('click', () => {
+  const nb = activeNotebook(); if (!nb || !nb.doc) return;
+  promptNoteWhere(nb, () => downloadPdf(false, null, async (blob, shots, name) => {
+    if (nb.doc.to === 'pics') {   // each page becomes a picture in Edit pictures
+      const assets = await bkAssets(); if (!assets || !store.db) throw new Error('Wait until it says “Saved”');
+      let ws = books.filter(x => x.kind === 'images').sort((a, b2) => (b2.pages || 0) - (a.pages || 0))[0];
+      if (!ws) { ws = { id: 'b' + Date.now(), kind: 'images', name: 'Pictures', t: Date.now(), pages: 0, size: 0, parts: [], imgs: [], cover: null, labels: {} }; books.unshift(ws); }
+      for (let i = 0; i < shots.length; i++) {
+        const bl = await new Promise(r => shots[i].toBlob(r, 'image/png'));
+        const up = await assets.upload(bl, upName(`${name} - page ${i + 1}.png`)); bkUrlCache[up.id] = up.url;
+        ws.imgs.push({ a: up.id, size: bl.size, n: null, enh: true });
+      }
+      bkSyncImg(ws); save();
+      toast(`${shots.length} page${shots.length === 1 ? '' : 's'} saved in Edit pictures ✓`);
+    } else {
+      await bkSavePdf(blob, name, shots.length, nb.doc.folder);
+      toast(`Saved in PDF › ${bkFolderName(nb.doc.folder) || 'PDF'} ✓`);
+    }
+  }));
+});
 document.getElementById('prevBtn').addEventListener('click', () => {
   if (current > 0) { current--; selectedId = null; render(); }
 });
@@ -6709,10 +6767,11 @@ document.getElementById('downloadPdfBtn').addEventListener('click', () => {
   });
 });
 
-async function downloadPdf(clean, list) {
+async function downloadPdf(clean, list, sink) {
   if (pages.length === 0) { toast('Add at least one page first'); return; }
-  const btn = document.getElementById('downloadPdfBtn');
-  const originalText = 'Download as PDF';
+  const btn = document.getElementById(sink ? 'docSaveBtn' : 'downloadPdfBtn');
+  const originalText = sink ? '📄 Save as PDF' : 'Download as PDF';
+  const shots = [];
   btn.textContent = 'Preparing PDF...';
   btn.disabled = true;
 
@@ -6761,6 +6820,7 @@ async function downloadPdf(clean, list) {
         });
       }
       const canvas = await html2canvas(target, { backgroundColor: '#ffffff', scale: 2, useCORS: true });
+      if (sink) shots.push(canvas);
       const imgData = canvas.toDataURL('image/jpeg', 0.92);
       const imgW = pageW - 40;
       const imgH = canvas.height * (imgW / canvas.width);
@@ -6769,10 +6829,12 @@ async function downloadPdf(clean, list) {
     }
     const nbName = ((activeNotebook() || {}).title || 'notebook').replace(/[\\/:*?"<>|]+/g, '').trim() || 'notebook';
     const part = which.length === pages.length ? '' : which.length === 1 ? ` - page ${which[0]}` : ` - pages ${which.length <= 6 ? which.join(',') : which[0] + '-' + which[which.length - 1]}`;
+    if (sink) { btn.textContent = 'Saving…'; await sink(pdf.output('blob'), shots, nbName); return; }
     const res = await offerFile(nbName + part + (clean ? ' (clean)' : '') + '.pdf', pdf.output('blob'));
     if (res === 'failed') toast("The PDF couldn't be downloaded here");
   } catch (err) {
     console.error('PDF export failed', err);
+    if (sink) { toastErr('Save as PDF', err); return; }
     toast('PDF export failed. Please try again.');
   } finally {
     pdfExporting = false;
@@ -9543,6 +9605,17 @@ function bkRender() {
         || `<div class="ph-empty">${bkPdfFolder ? 'This folder is empty.<br>PDFs you make in <b>Edit pictures</b> can be saved here, or use <b>+ Add PDF</b>.' : 'No PDFs yet.<br>Use <b>+ New folder</b> (e.g. العلوم) to keep them in order, and <b>+ Add PDF</b> for a ready PDF.'}</div>`;
       return;
     }
+    if (bkView === 'notes') {
+      document.getElementById('bkHeadTitle').textContent = '📝 Notes';
+      crumbs.innerHTML = home + '<span>›</span><span class="here">Notes</span>';
+      bkBtns(['bkBack']);
+      const notes = notebooks.filter(n => n.doc).sort((a, b2) => (b2.doc.t || 0) - (a.doc.t || 0));
+      lib.innerHTML = `<div style="grid-column:1/-1; margin-bottom:6px;"><button class="action btn-primary" data-newnote>+ New note</button></div>` + (notes.map(n => `<div class="fl-wrap"><button class="fl-item" data-opennote="${n.id}">
+          <span class="fl-ico" style="background:#3a3560; color:#c9b8ff;">📝</span>
+          <span class="fl-text"><span class="fl-name" dir="auto">${escapeHtml(n.title || 'Untitled')}</span><span class="fl-meta">${n.pages.length} page${n.pages.length === 1 ? '' : 's'} · saves to ${n.doc.to === 'pics' ? 'Edit pictures' : 'PDF › ' + escapeHtml(bkFolderName(n.doc.folder) || 'PDF')}</span></span>
+        </button></div>`).join('') || `<div class="ph-empty" style="grid-column:1/-1;">No notes yet.<br>Press <b>+ New note</b> — write your lesson, paste the pictures, one lesson per page. When you finish, press <b>📄 Save as PDF</b>.</div>`);
+      return;
+    }
     if (bkView === 'pics') {
       // Edit pictures is one workspace: open it straight away
       let ws = books.filter(x => x.kind === 'images').sort((a, b2) => (b2.pages || 0) - (a.pages || 0))[0];
@@ -9565,7 +9638,8 @@ function bkRender() {
     bkBtns(['bkRenameSec']);
     const nPdf = pdfFiles.length + books.filter(x => x.kind !== 'images').length, nPics = books.filter(x => x.kind === 'images').length;
     lib.innerHTML = `<button class="bk-tile" data-bkgo="bkpdf"><span class="bk-tile-ico" style="background:#5e2f2a; color:#ffb4a8;">PDF</span><span class="bk-tile-t">📄 PDF</span><span class="bk-tile-m">${pdfFolders.length} folder${pdfFolders.length === 1 ? '' : 's'} · ${nPdf} file${nPdf === 1 ? '' : 's'}</span></button>
-      <button class="bk-tile" data-bkgo="bkimg"><span class="bk-tile-ico" style="background:#2f3f5e; color:#9cb8ff;">🖼</span><span class="bk-tile-t">Edit pictures</span><span class="bk-tile-m">Screenshots → one clear PDF${(() => { const n = books.filter(x => x.kind === 'images').reduce((t, x) => t + (x.pages || 0), 0); return n ? ' · ' + n + ' picture' + (n === 1 ? '' : 's') + ' waiting' : ''; })()}</span></button>`;
+      <button class="bk-tile" data-bkgo="bkimg"><span class="bk-tile-ico" style="background:#2f3f5e; color:#9cb8ff;">🖼</span><span class="bk-tile-t">Edit pictures</span><span class="bk-tile-m">Screenshots → one clear PDF${(() => { const n = books.filter(x => x.kind === 'images').reduce((t, x) => t + (x.pages || 0), 0); return n ? ' · ' + n + ' picture' + (n === 1 ? '' : 's') + ' waiting' : ''; })()}</span></button>
+      <button class="bk-tile" data-bkgo="bknotes"><span class="bk-tile-ico" style="background:#3a3560; color:#c9b8ff;">📝</span><span class="bk-tile-t">Notes</span><span class="bk-tile-m">Write your lessons, paste pictures → PDF${(() => { const n = notebooks.filter(x => x.doc).length; return n ? ' · ' + n + ' note' + (n === 1 ? '' : 's') : ''; })()}</span></button>`;
     return;
   }
   lib.hidden = true; view.hidden = false;
@@ -9573,7 +9647,7 @@ function bkRender() {
   document.getElementById('bkCrumbs').innerHTML = `<button data-bkgo="books">${escapeHtml(secTitle('books'))}</button><span>›</span>` + (b.kind === 'images'
     ? `<span class="here">Edit pictures</span>`
     : `<button data-bkgo="bkpdf">PDF</button>${b.folder ? `<span>›</span><button data-bkgo="bkpf-${b.folder}" dir="auto">${escapeHtml(bkFolderName(b.folder))}</button>` : ''}<span>›</span><span class="here" dir="auto">${escapeHtml(b.name)}</span>`);
-  bkBtns(b.kind === 'images' ? ['bkAddImg', 'bkBlank', 'bkBack'] : ['bkBack']);
+  bkBtns(b.kind === 'images' ? ['bkAddImg', 'bkBack'] : ['bkBack']);
   document.getElementById('bkPasteHint').hidden = b.kind !== 'images';
   bkRenderSaved(b);
   { const lb = document.getElementById('bkLayout'); lb.hidden = b.kind !== 'images'; lb.textContent = b.layout === 'one' ? '📐 One picture per page' : '📐 A4 pages (several per page)'; }
@@ -10898,8 +10972,56 @@ ITEM_ACTIONS.bksaved = {
     });
   },
 };
+// ---------- Notes (a notebook without an index, kept in PDF Studio) ----------
+function noteWhereHtml(doc) {
+  const cur = doc ? (doc.to === 'pics' ? 'pics' : doc.folder || '') : (pdfFolders[0] ? pdfFolders[0].id : '__new');
+  return `<label for="noteWhere">Where to save it when it becomes a PDF</label>
+    <select id="noteWhere" style="width:100%; padding:9px 10px; border-radius:8px; border:1px solid #d8d6cb; font:inherit;">
+      <optgroup label="📄 PDF — in a folder">${pdfFolders.slice().sort((a, b) => a.name.localeCompare(b.name)).map(f => `<option value="${f.id}"${cur === f.id ? ' selected' : ''}>📁 ${escapeHtml(f.name)}</option>`).join('')}<option value="__new"${cur === '__new' ? ' selected' : ''}>+ New folder…</option></optgroup>
+      <option value="pics"${cur === 'pics' ? ' selected' : ''}>🖼 Edit pictures (as pictures)</option>
+    </select>
+    <input type="text" id="noteNewFolder" maxlength="60" placeholder="New folder name — e.g. العلوم" dir="auto" style="margin-top:8px;"${cur === '__new' ? '' : ' hidden'}>`;
+}
+function noteWhereRead(m) {
+  const v = m.querySelector('#noteWhere').value;
+  if (v === 'pics') return { to: 'pics' };
+  if (v === '__new') {
+    const nm = m.querySelector('#noteNewFolder').value.trim(); if (!nm) { m.querySelector('#noteNewFolder').focus(); return null; }
+    let f = pdfFolders.find(x => x.name === nm); if (!f) { f = { id: 'pf' + Date.now() + Math.floor(Math.random() * 1000), name: nm, t: Date.now() }; pdfFolders.push(f); }
+    return { to: 'pdf', folder: f.id };
+  }
+  return { to: 'pdf', folder: v };
+}
+function noteWhereWire(m) { const sl = m.querySelector('#noteWhere'), inp = m.querySelector('#noteNewFolder'); sl.addEventListener('change', () => { inp.hidden = sl.value !== '__new'; if (!inp.hidden) inp.focus(); }); }
+function promptNewNote() {
+  openModal(`<h2>📝 New note</h2>
+    <label for="noteName">Name</label>
+    <input type="text" id="noteName" maxlength="80" dir="auto" placeholder="e.g. العلوم – الفصل الأول">
+    <div style="height:10px"></div>${noteWhereHtml(null)}
+    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="noteOk">Create</button></div>`, m => {
+    const nm = m.querySelector('#noteName'); nm.focus(); noteWhereWire(m);
+    const go = () => {
+      const title = nm.value.trim(); if (!title) { nm.focus(); nm.style.borderColor = '#f09a8f'; return; }
+      const where = noteWhereRead(m); if (!where) return;
+      pushHistory();
+      const nb = { id: 'n' + Date.now(), title, pages: [newPage()], doc: { ...where, t: Date.now() } };
+      notebooks.push(nb); closeModal(); save(); openNotebook(nb.id, 1);
+    };
+    m.querySelector('#noteOk').addEventListener('click', go);
+    nm.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  });
+}
+function promptNoteWhere(nb, then) {
+  openModal(`<h2>📄 Save as PDF</h2><p>“${escapeHtml(nb.title || 'Note')}” — ${nb.pages.length} page${nb.pages.length === 1 ? '' : 's'}</p>${noteWhereHtml(nb.doc)}
+    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="nwOk">Save</button></div>`, m => {
+    noteWhereWire(m);
+    m.querySelector('#nwOk').addEventListener('click', () => { const w = noteWhereRead(m); if (!w) return; nb.doc = { ...nb.doc, ...w }; if (w.to === 'pics') delete nb.doc.folder; save(); closeModal(); then(); });
+  });
+}
 document.addEventListener('click', e => {
   const gb = e.target.closest && e.target.closest('[data-bkgo]'); if (gb) { location.hash = gb.dataset.bkgo; return; }
+  if (e.target.closest && e.target.closest('[data-newnote]')) { promptNewNote(); return; }
+  const on = e.target.closest && e.target.closest('[data-opennote]'); if (on) { openNotebook(on.dataset.opennote, 1); return; }
   const po = e.target.closest && e.target.closest('[data-pdfopen]'); if (po) { const x = pdfFiles.find(q => q.id === po.dataset.pdfopen); if (x) bkViewPdf(x); return; }
   const tg = e.target.closest && e.target.closest('[data-bkpicstog]');
   if (tg) { const b = books.find(x => x.id === bkOpenId); if (b) { b.picsOpen = b.picsOpen === false ? true : false; save(); bkRender(); } }
@@ -11705,6 +11827,7 @@ SUB_LISTS.books = {
       <button class="sub-item ${h === 'bkpdf' || h.startsWith('bkpf-') ? 'active' : ''}" data-drgo="bkpdf">📄 PDF</button>
       ${pdfFolders.map(f => `<button class="sub-item ${h === 'bkpf-' + f.id ? 'active' : ''}" data-drgo="bkpf-${f.id}" dir="auto" style="padding-inline-start:28px;">📁 ${escapeHtml(f.name)}</button>`).join('')}
       <button class="sub-item ${h === 'bkimg' ? 'active' : ''}" data-drgo="bkimg">🖼 Edit pictures</button>
+      <button class="sub-item ${h === 'bknotes' ? 'active' : ''}" data-drgo="bknotes">📝 Notes</button>
     </div>`;
   },
 };
