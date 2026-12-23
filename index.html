@@ -1105,8 +1105,12 @@
   .tx-svg path, .tx-svg polygon { pointer-events:none; } .tx-svg .hit { pointer-events:stroke; }
   .tx-stage.drawing, .tx-stage.drawing .tx-svg .hit { cursor:crosshair; }
   .modal-sticky { display:none; }
-  .tx-layer .tx-h { position:absolute; right:-9px; bottom:-9px; width:16px; height:16px; border-radius:50%; background:#7a9cff; border:2px solid #fff; cursor:nwse-resize; display:none; }
-  .tx-layer.sel .tx-h { display:block; }
+  .tx-layer .tx-h { position:absolute; right:-13px; bottom:-13px; width:22px; height:22px; border-radius:50%; background:#7a9cff; border:3px solid #fff; cursor:nwse-resize; display:none; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  .tx-layer .tx-h::after { content:''; position:absolute; inset:-10px; }
+  .tx-layer .tx-mv, .tx-layer .tx-x { position:absolute; top:-15px; width:24px; height:24px; border-radius:50%; display:none; align-items:center; justify-content:center; font:700 13px/1 Inter, sans-serif; color:#fff; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); text-shadow:none; }
+  .tx-layer .tx-mv { left:-15px; background:#7a9cff; cursor:move; }
+  .tx-layer .tx-x { right:-15px; background:#e5484d; cursor:pointer; }
+  .tx-layer.sel .tx-h, .tx-layer.sel .tx-mv, .tx-layer.sel .tx-x { display:flex; }
   .bk-zoom-img { max-height: 70vh; overflow: auto; background: #fff; border-radius: 8px; text-align: center; }
   .bk-zoom-img canvas { max-width: 100%; height: auto; }
   .bk-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
@@ -9834,9 +9838,10 @@ function txDraw(ctx, L, W, H) {
   const w = Math.max(...lines.map(t => ctx.measureText(t).width)) + pad * 2, h = lines.length * lh + pad * 0.6;
   const x = L.x * W, y = L.y * H;
   if (L.style === 'box') { ctx.fillStyle = L.bg || '#000'; const r = fs * 0.25; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); ctx.fill(); }
+  const al = L.align === 'center' ? 'center' : L.align === 'left' ? 'left' : L.align === 'right' ? 'right' : (rtl ? 'right' : 'left');
   lines.forEach((t, k) => {
-    const tx = rtl ? x + w - pad : x + pad, ty = y + pad * 0.3 + k * lh + fs * 0.08;
-    ctx.textAlign = rtl ? 'right' : 'left';
+    const tx = al === 'center' ? x + w / 2 : al === 'right' ? x + w - pad : x + pad, ty = y + pad * 0.3 + k * lh + fs * 0.08;
+    ctx.textAlign = al;
     if (L.style === 'outline') { ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.16; ctx.strokeStyle = L.bg || '#000'; ctx.strokeText(t, tx, ty); }
     ctx.fillStyle = L.color; ctx.fillText(t, tx, ty);
   });
@@ -9895,6 +9900,9 @@ async function bkWrite(b, i) {
       <button class="btn-soft" data-txs="outline" title="Text with an outline">◌ Outline</button>
       <span class="layer-hint">Board</span>${TX_COLORS.map(c => `<button class="sw" data-txb="${c}" style="background:${c}"></button>`).join('')}<span class="sep"></span>
       <button class="btn-soft" id="txBold"><b>B</b></button>
+      <button class="btn-soft" data-txa="right" title="Text to the right">⇥ Right</button>
+      <button class="btn-soft" data-txa="center" title="Text in the middle">↔ Center</button>
+      <button class="btn-soft" data-txa="left" title="Text to the left">⇤ Left</button>
       <button class="btn-soft" id="txSmall" title="Smaller / thinner">A−</button><button class="btn-soft" id="txBig" title="Bigger / thicker">A+</button>
       <button class="btn-soft" id="txDel" style="color:#f0a49a;" title="Delete what is chosen">🗑</button>
     </div>
@@ -9915,6 +9923,7 @@ async function bkWrite(b, i) {
       m.querySelectorAll('[data-txs]').forEach(x => x.classList.toggle('on', x.dataset.txs === c.style));
       m.querySelectorAll('[data-txt]').forEach(x => x.classList.toggle('on', x.dataset.txt === tool));
       m.querySelector('#txBold').classList.toggle('on', !!c.bold);
+      m.querySelectorAll('[data-txa]').forEach(x => x.classList.toggle('on', !!(L && L.align === x.dataset.txa)));
       hint.innerHTML = HINTS[tool];
       st.classList.toggle('drawing', tool !== 'move');
     };
@@ -9923,6 +9932,7 @@ async function bkWrite(b, i) {
       el.style.left = L.x * W + 'px'; el.style.top = L.y * H + 'px';
       el.style.fontSize = Math.max(6, L.fs * W) + 'px'; el.style.color = L.color; el.style.fontWeight = L.bold ? 700 : 500;
       el.style.background = L.style === 'box' ? L.bg : 'transparent';
+      el.querySelector('.tx-t').style.textAlign = L.align || 'start';
       el.style.textShadow = L.style === 'outline' ? [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0]].map(([a, c]) => `${a * 0.06}em ${c * 0.06}em 0 ${L.bg}`).join(',') : 'none';
       el.classList.toggle('sel', L.id === sel);
     };
@@ -9942,7 +9952,7 @@ async function bkWrite(b, i) {
         let el = st.querySelector(`.tx-layer[data-id="${L.id}"]`);
         if (!el) {
           el = document.createElement('div'); el.className = 'tx-layer'; el.dataset.id = L.id;
-          el.innerHTML = '<span class="tx-t" contenteditable="true" spellcheck="false" dir="auto" data-ph="Write here"></span><span class="tx-h"></span>';
+          el.innerHTML = '<span class="tx-t" contenteditable="true" spellcheck="false" dir="auto" data-ph="Write here"></span><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-mv" title="Drag to move">✥</span><span class="tx-x" title="Delete this text">✕</span>';
           el.querySelector('.tx-t').textContent = L.t; st.appendChild(el);
           el.querySelector('.tx-t').addEventListener('input', ev => { L.t = ev.target.innerText.replace(/\n$/, ''); if (!L.t) ev.target.innerHTML = ''; touch(); });
           bindLayer(el, L);
@@ -9952,8 +9962,12 @@ async function bkWrite(b, i) {
       drawSvg(); paintBar();
     };
     const bindLayer = (el, L) => {
+      el.querySelector('.tx-x').addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== L.id); sel = null; touch(); draw(); });
       el.addEventListener('pointerdown', ev => {
-        if (ev.target.classList.contains('tx-h') || tool !== 'move') return;
+        if (ev.target.classList.contains('tx-h') || ev.target.classList.contains('tx-x') || tool !== 'move') return;
+        const editing = document.activeElement === el.querySelector('.tx-t');
+        const grip = ev.target.classList.contains('tx-mv');
+        if (editing && !grip && ev.target.closest('.tx-t')) return;   // while typing: normal text selection
         sel = L.id; draw();
         const sx = ev.clientX, sy = ev.clientY, ox = L.x, oy = L.y, W = st.clientWidth, H = st.clientHeight; let moved = false;
         const mv = e2 => {
@@ -9963,9 +9977,16 @@ async function bkWrite(b, i) {
           e2.preventDefault();
           L.x = Math.min(0.98, Math.max(-0.3, ox + dx / W)); L.y = Math.min(0.98, Math.max(-0.05, oy + dy / H)); styleEl(el, L);
         };
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) touch(); else if (!ev.target.closest('.tx-t')) el.querySelector('.tx-t').focus(); };
+        const up = e3 => {
+          window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+          if (moved) { touch(); return; }
+          if (grip) return;
+          // a tap: start typing where you tapped
+          const t = el.querySelector('.tx-t'); t.focus();
+          try { const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(e3.clientX, e3.clientY) : null; if (r && t.contains(r.startContainer)) { const sl = getSelection(); sl.removeAllRanges(); sl.addRange(r); } else { const sl = getSelection(); sl.selectAllChildren(t); sl.collapseToEnd(); } } catch (e) {}
+        };
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
-        if (!ev.target.closest('.tx-t')) ev.preventDefault();
+        ev.preventDefault();
       });
       el.querySelector('.tx-h').addEventListener('pointerdown', ev => {
         ev.preventDefault(); ev.stopPropagation(); sel = L.id; draw();
@@ -10023,6 +10044,7 @@ async function bkWrite(b, i) {
     m.querySelectorAll('[data-txb]').forEach(x => x.addEventListener('click', () => { bg = x.dataset.txb; withSel(L => { if (L.type && L.type !== 'text') return; L.bg = bg; if (L.style === 'plain') L.style = 'box'; }); if (style === 'plain') style = 'box'; paintBar(); }));
     m.querySelectorAll('[data-txs]').forEach(x => x.addEventListener('click', () => { style = x.dataset.txs; withSel(L => { if (!L.type || L.type === 'text') L.style = style; }); paintBar(); }));
     m.querySelector('#txBold').addEventListener('click', () => { bold = !bold; withSel(L => L.bold = !L.bold); paintBar(); });
+    m.querySelectorAll('[data-txa]').forEach(x => x.addEventListener('click', () => withSel(L => { if (!L.type || L.type === 'text') L.align = L.align === x.dataset.txa ? '' : x.dataset.txa; })));
     const size = k => withSel(L => { if (L.type === 'arrow' || L.type === 'pen') L.w = Math.min(0.03, Math.max(0.0015, L.w * k)); else L.fs = Math.min(0.5, Math.max(0.01, L.fs * k)); });
     m.querySelector('#txSmall').addEventListener('click', () => size(1 / 1.2));
     m.querySelector('#txBig').addEventListener('click', () => size(1.2));
