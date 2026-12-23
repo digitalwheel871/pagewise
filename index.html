@@ -10269,10 +10269,23 @@ async function bkWrite(b, i) {
         const W = st.clientWidth, H = st.clientHeight, sx = ev.clientX, sy = ev.clientY, o = { x: L.x, y: L.y, w: L.w, rot: L.rot || 0 };
         const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, a0 = Math.atan2(sy - cy, sx - cx), d0 = Math.hypot(sx - cx, sy - cy) || 1;
         let moved = false;
+        // writing, arrows and lines sitting ON this picture go with it (move and grow together)
+        const pL = o.x * W, pT = o.y * H, pR = pL + o.w * W, pB = pT + o.w * L.ar * W, pcx = (pL + pR) / 2, pcy = (pT + pB) / 2;
+        const riders = kind === 'rot' ? [] : layers.filter(R => R !== L && R.type !== 'image').map(R => {
+          let c;
+          if (R.type === 'arrow' || R.type === 'pen') { const xs = R.p.map(q => q[0] * W), ys = R.p.map(q => q[1] * H); c = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]; }
+          else { const e = st.querySelector(`.tx-layer[data-id="${R.id}"]`); if (!e) return null; c = [e.offsetLeft + e.offsetWidth / 2, e.offsetTop + e.offsetHeight / 2]; }
+          return c[0] >= pL && c[0] <= pR && c[1] >= pT && c[1] <= pB ? { R, o: JSON.parse(JSON.stringify(R)) } : null;
+        }).filter(Boolean);
+        const carry = (dx, dy, f) => riders.forEach(({ R, o: q }) => {
+          const tp = (x, y) => [(pcx + (x - pcx) * f + dx) / W, (pcy + (y - pcy) * f + dy) / H];
+          if (R.type === 'arrow' || R.type === 'pen') { R.p = q.p.map(([x, y]) => tp(x * W, y * H)); if (q.w) R.w = q.w * (f > 1 ? Math.min(f, 2.5) : Math.max(f, 0.5)); }
+          else { const n = tp(q.x * W, q.y * H); R.x = n[0]; R.y = n[1]; R.fs = q.fs * f; }
+        });
         const mv = e2 => {
           moved = true;
-          if (kind === 'move') { L.x = o.x + (e2.clientX - sx) / W; L.y = o.y + (e2.clientY - sy) / H; }
-          else if (kind === 'size') { const f = Math.max(0.05, Math.hypot(e2.clientX - cx, e2.clientY - cy) / d0); const nw = Math.min(3, Math.max(0.03, o.w * f)); L.x = o.x + (o.w - nw) * W / 2 / W; L.y = o.y + (o.w - nw) * L.ar * W / 2 / H; L.w = nw; }
+          if (kind === 'move') { L.x = o.x + (e2.clientX - sx) / W; L.y = o.y + (e2.clientY - sy) / H; carry(e2.clientX - sx, e2.clientY - sy, 1); }
+          else if (kind === 'size') { const f = Math.max(0.05, Math.hypot(e2.clientX - cx, e2.clientY - cy) / d0); const nw = Math.min(3, Math.max(0.03, o.w * f)); L.x = o.x + (o.w - nw) * W / 2 / W; L.y = o.y + (o.w - nw) * L.ar * W / 2 / H; L.w = nw; carry(0, 0, nw / o.w); }
           else { let d = o.rot + (Math.atan2(e2.clientY - cy, e2.clientX - cx) - a0) * 180 / Math.PI; d = ((d % 360) + 540) % 360 - 180; if (Math.abs(d) < 4) d = 0; L.rot = Math.round(d); }
           draw();
         };
