@@ -9963,7 +9963,9 @@ function txGeom(L, W, H) {
   let pts, tail;
   if (L.type === 'arrow') {
     const a = P(L.p[0]), b = P(L.p[1]);
-    if (L.bend) {
+    if (L.elbow) {
+      pts = L.elbow === 'v' ? [a, [a[0], b[1]], b] : [a, [b[0], a[1]], b];
+    } else if (L.bend) {
       const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1];
       const c = [mx - dy * L.bend, my + dx * L.bend];
       pts = []; for (let k = 0; k <= 24; k++) { const t = k / 24; pts.push([(1 - t) * (1 - t) * a[0] + 2 * (1 - t) * t * c[0] + t * t * b[0], (1 - t) * (1 - t) * a[1] + 2 * (1 - t) * t * c[1] + t * t * b[1]]); }
@@ -10038,6 +10040,8 @@ async function bkWrite(b, i) {
       <button class="btn-soft" data-txt="arrow" title="Draw a straight arrow: press and drag">↗ Arrow</button>
       <button class="btn-soft" data-txt="curve" title="Draw a curved arrow: press and drag">↷ Curved</button>
       <button class="btn-soft" data-txt="curve2" title="Curved the other way">↶</button>
+      <button class="btn-soft" data-txt="elbowv" title="L-shaped arrow: goes up or down first, then to the side">↱ L arrow</button>
+      <button class="btn-soft" data-txt="elbowh" title="L-shaped arrow: goes to the side first, then up or down">↳</button>
       <button class="btn-soft" data-txt="line" title="Draw a straight line: press and drag (hold Shift for a straight across line)">╱ Line</button>
       <button class="btn-soft" data-txt="divider" title="Tap where the next question starts: a line across the whole page">➖ Divider</button>
       <button class="btn-soft" data-txt="pen" title="Draw by hand">✎ Draw</button>
@@ -10116,7 +10120,7 @@ async function bkWrite(b, i) {
     });
     m.querySelector('#txPicFile').addEventListener('change', e => { const fl = [...e.target.files]; e.target.value = ''; if (fl.length) addPicFiles(fl); });
     m.querySelector('#txClear').addEventListener('click', () => { clr = !clr; makeBase(); toast(clr ? 'Clearer ✓ — Save to keep it' : 'Back to the original picture'); });
-    const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen.', line: 'Press and drag — a straight line. It snaps level when it is almost flat.', divider: 'Tap on the page where the next question starts — a line goes across the whole page.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
+    const HINTS = { move: 'Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize. Tap an arrow to choose it.', arrow: 'Press on the picture and drag — the arrow points where you let go.', curve: 'Press and drag — a curved arrow.', curve2: 'Press and drag — a curved arrow (other side).', pen: 'Draw with the mouse like a pen.', elbowv: 'Press where the arrow starts and drag to where it points — it goes up/down first, then to the side (like an L).', elbowh: 'Press and drag — it goes to the side first, then up/down.', line: 'Press and drag — a straight line. It snaps level when it is almost flat.', divider: 'Tap on the page where the next question starts — a line goes across the whole page.', penarrow: 'Draw with the mouse — an arrow head is added where you stop.' };
     const cur = () => layers.find(l => l.id === sel);
     const paintBar = () => {
       const L = cur(), c = L || { color, bg, style, bold };
@@ -10375,7 +10379,7 @@ async function bkWrite(b, i) {
       }
       const L = tool.startsWith('pen')
         ? { id: 's' + Date.now(), type: 'pen', p: [start], color, w, head: tool === 'penarrow' }
-        : { id: 's' + Date.now(), type: 'arrow', p: [start, start], color: tool === 'line' ? lc : color, w, bend: tool === 'curve' ? 0.25 : tool === 'curve2' ? -0.25 : 0, head: tool !== 'line' };
+        : { id: 's' + Date.now(), type: 'arrow', p: [start, start], color: tool === 'line' ? lc : color, w, bend: tool === 'curve' ? 0.25 : tool === 'curve2' ? -0.25 : 0, head: tool !== 'line', ...(tool === 'elbowv' ? { elbow: 'v' } : tool === 'elbowh' ? { elbow: 'h' } : {}) };
       layers.push(L); sel = L.id;
       const mv = e2 => {
         const f = frac(e2);
