@@ -10105,9 +10105,14 @@ async function bkWrite(b, i) {
           const up = await assets.upload(f, upName(`${b.name} - part ${Date.now()}.${/png/.test(f.type) ? 'png' : 'jpg'}`)); bkUrlCache[up.id] = up.url; uploadedHere.add(up.id);
           const ar = im.naturalHeight / im.naturalWidth, pageAr = NH / NW;
           let w = Math.min(0.6, 0.6 * pageAr / ar);
-          const n = layers.filter(l => l.type === 'image').length;
-          const L = { id: 'i' + Date.now() + Math.random().toString(36).slice(2, 5), type: 'image', a: up.id, x: Math.min(0.5, 0.05 + 0.05 * n), y: Math.min(0.7, 0.05 + 0.05 * n), w, ar, rot: 0 };
-          layers.push(L); sel = L.id; tool = 'move'; touch(); draw();
+          // put it in the free space under what is already there
+          const SW = st.clientWidth || 1, SH = st.clientHeight || 1;
+          let bottom = 0; st.querySelectorAll('.tx-layer').forEach(e => { bottom = Math.max(bottom, e.offsetTop + e.offsetHeight); });
+          layers.filter(l => l.type === 'arrow' || l.type === 'pen').forEach(l => l.p.forEach(q => { bottom = Math.max(bottom, q[1] * SH); }));
+          const ny = bottom ? (bottom + 12) / SH : 0.05;
+          const L = { id: 'i' + Date.now() + Math.random().toString(36).slice(2, 5), type: 'image', a: up.id, x: (1 - w) / 2, y: ny, w, ar, rot: 0 };
+          layers.push(L); sel = L.id; tool = 'move'; touch(); draw(); if (blank) ensureFits();
+          setTimeout(() => { const e = st.querySelector(`.tx-layer[data-id="${L.id}"]`); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'nearest' }); }, 300);
         } catch (e) { toastErr('Picture', e); }
       }
     };
@@ -10226,7 +10231,7 @@ async function bkWrite(b, i) {
         else { const a = Math.atan2(q[1] - cy, q[0] - cx) - a0, c = Math.cos(a), sn = Math.sin(a); pts = p0.map(([x, y]) => [cx + (x - cx) * c - (y - cy) * sn, cy + (x - cx) * sn + (y - cy) * c]); }
         L.p = pts.map(([x, y]) => [x / NW, y / NH]); drawSvg(); shapeBox();
       };
-      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) touch(); };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) { attach(L); touch(); } };
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     };
     box.addEventListener('pointerdown', ev => {
@@ -10262,6 +10267,15 @@ async function bkWrite(b, i) {
       });
       drawSvg(); paintBar(); shapeBox();
     };
+    // remember which picture a piece of writing / arrow was put on (so it moves with that picture only)
+    const attach = R => {
+      if (!R || R.type === 'image') return;
+      const SW = st.clientWidth || 1, SH = st.clientHeight || 1; let c;
+      if (R.type === 'arrow' || R.type === 'pen') { const xs = R.p.map(q => q[0] * SW), ys = R.p.map(q => q[1] * SH); c = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]; }
+      else { const e = st.querySelector(`.tx-layer[data-id="${R.id}"]`); if (!e) return; c = [e.offsetLeft + e.offsetWidth / 2, e.offsetTop + e.offsetHeight / 2]; }
+      const on = layers.filter(P => P.type === 'image').reverse().find(P => { const l = P.x * SW, t = P.y * SH, r = l + P.w * SW, bt = t + P.w * P.ar * SW; return c[0] >= l && c[0] <= r && c[1] >= t && c[1] <= bt; });
+      if (on) R.on = on.id; else delete R.on;
+    };
     const bindPic = (el, L) => {
       const drag = (ev, kind) => {
         if (tool !== 'move') return;
@@ -10271,11 +10285,11 @@ async function bkWrite(b, i) {
         let moved = false;
         // writing, arrows and lines sitting ON this picture go with it (move and grow together)
         const pL = o.x * W, pT = o.y * H, pR = pL + o.w * W, pB = pT + o.w * L.ar * W, pcx = (pL + pR) / 2, pcy = (pT + pB) / 2;
-        const riders = kind === 'rot' ? [] : layers.filter(R => R !== L && R.type !== 'image').map(R => {
+        const riders = kind === 'rot' ? [] : layers.filter(R => R !== L && R.type !== 'image' && R.on === L.id).map(R => {
           let c;
           if (R.type === 'arrow' || R.type === 'pen') { const xs = R.p.map(q => q[0] * W), ys = R.p.map(q => q[1] * H); c = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]; }
           else { const e = st.querySelector(`.tx-layer[data-id="${R.id}"]`); if (!e) return null; c = [e.offsetLeft + e.offsetWidth / 2, e.offsetTop + e.offsetHeight / 2]; }
-          return c[0] >= pL && c[0] <= pR && c[1] >= pT && c[1] <= pB ? { R, o: JSON.parse(JSON.stringify(R)) } : null;
+          return { R, o: JSON.parse(JSON.stringify(R)) };
         }).filter(Boolean);
         const carry = (dx, dy, f) => riders.forEach(({ R, o: q }) => {
           const tp = (x, y) => [(pcx + (x - pcx) * f + dx) / W, (pcy + (y - pcy) * f + dy) / H];
@@ -10394,7 +10408,7 @@ async function bkWrite(b, i) {
         };
         const up = e3 => {
           window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
-          if (moved) { touch(); ensureFits(); return; }
+          if (moved) { attach(L); touch(); ensureFits(); return; }
           if (grip) return;
           // a tap: start typing where you tapped
           const t = el.querySelector('.tx-t'); t.focus();
@@ -10421,7 +10435,7 @@ async function bkWrite(b, i) {
         e.preventDefault(); sel = g.dataset.shape; const L = cur(); draw();
         const s0 = frac(e), p0 = JSON.parse(JSON.stringify(L.p)); let moved = false;
         const mv = e2 => { const f = frac(e2), dx = f[0] - s0[0], dy = f[1] - s0[1]; if (Math.abs(dx) + Math.abs(dy) > 0.002) moved = true; L.p = p0.map(([x, y]) => [x + dx, y + dy]); drawSvg(); };
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) touch(); };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) { attach(L); touch(); } };
         window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
         return;
       }
@@ -10458,7 +10472,7 @@ async function bkWrite(b, i) {
         window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
         if (L.shape === 'ellipse') delete L.c0;
         const tiny = L.shape === 'ellipse' ? L.p.length < 10 : L.type === 'pen' ? L.p.length < 2 : Math.hypot((L.p[1][0] - L.p[0][0]) * NW, (L.p[1][1] - L.p[0][1]) * NH) < NW * 0.01;
-        if (tiny) layers = layers.filter(l => l !== L);
+        if (tiny) layers = layers.filter(l => l !== L); else attach(L);
         sel = null; touch(); draw();
       };
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
@@ -10533,7 +10547,7 @@ async function bkWrite(b, i) {
     m.querySelector('#txAdd').addEventListener('click', () => {
       tool = 'move';
       const L = { id: 't' + Date.now(), type: 'text', t: '', x: 0.1, y: 0.1 + 0.08 * (layers.length % 8), fs: 0.06, color, bg, style, bold };
-      layers.push(L); sel = L.id; draw(); touch();
+      layers.push(L); sel = L.id; draw(); attach(L); touch();
       st.querySelector(`.tx-layer[data-id="${L.id}"] .tx-t`).focus();
     });
 
