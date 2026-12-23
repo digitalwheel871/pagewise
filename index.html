@@ -1107,6 +1107,20 @@
   .tx-svg path, .tx-svg polygon { pointer-events:none; } .tx-svg .hit { pointer-events:stroke; }
   .tx-stage.drawing, .tx-stage.drawing .tx-svg .hit, .tx-stage.drawing .tx-layer { cursor:crosshair; }
   .modal-sticky { display:none; }
+  .sw-row { display:inline-flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .tx-bar .sw-plus { position:relative; display:inline-flex; align-items:center; justify-content:center; background:var(--bg-2, #2d3a35); border:2px dashed rgba(255,255,255,.4); color:#fff; font-weight:700; cursor:pointer; overflow:hidden; }
+  .tx-bar .sw-plus input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; }
+  .tx-bar .sw-plus span { pointer-events:none; font-size:14px; line-height:1; }
+  .tx-stage.pgsel { outline:2px dashed #7a9cff; outline-offset:3px; }
+  .pg-h { position:absolute; display:none; background:#7a9cff; border:3px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); z-index:3; }
+  .tx-stage.pgsel .pg-h { display:block; }
+  .pg-e { right:-9px; top:50%; width:14px; height:44px; margin-top:-22px; border-radius:8px; cursor:ew-resize; }
+  .pg-s { bottom:-9px; left:50%; height:14px; width:44px; margin-left:-22px; border-radius:8px; cursor:ns-resize; }
+  .pg-se { right:-12px; bottom:-12px; width:22px; height:22px; border-radius:50%; cursor:nwse-resize; }
+  .pg-prev { position:absolute; left:0; top:0; border:2px dashed #ffd400; pointer-events:none; z-index:4; }
+  .pg-prev[hidden] { display:none; }
+  .pg-bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0 0; padding:8px 10px; border:1px solid #7a9cff; border-radius:10px; background:rgba(122,156,255,.08); }
+  .pg-bar[hidden] { display:none; }
   .tx-layer.tx-pic { padding:0; border-radius:2px; cursor:move; line-height:0; }
   .tx-layer.tx-pic img { width:100%; height:100%; display:block; pointer-events:none; user-select:none; }
   .tx-pick { position:absolute; left:50%; top:120px; transform:translateX(-50%); z-index:5; width:min(760px, 92%); background:var(--bg-2, #26332e); border:1px solid var(--line); border-radius:14px; padding:12px; box-shadow:0 18px 50px rgba(0,0,0,.5); }
@@ -9856,6 +9870,14 @@ async function bkAct(kind) {
 // ---------- look closer at one page (and give it its book page number) ----------
 // ---------- ✏️ Write on a picture (like Canva / Snap): text, arrows, drawing ----------
 const TX_COLORS = ['#ffffff', '#111111', '#ffd400', '#ff3b30', '#2f7bff', '#22c55e', '#a855f7', '#ff8a00'];
+// your own colors (the ＋ button) — kept on this device, shown in every color row
+const txMyColors = () => { try { return JSON.parse(localStorage.getItem('pw-colors') || '[]'); } catch (e) { return []; } };
+function txAddColor(c) { c = String(c).toLowerCase(); let a = txMyColors().filter(x => x !== c); a.unshift(c); a = a.slice(0, 10); try { localStorage.setItem('pw-colors', JSON.stringify(a)); } catch (e) {} }
+function txSwRow(kind, base) {
+  const mine = txMyColors().filter(c => !base.includes(c));
+  return base.concat(mine).map(c => `<button class="sw" data-${kind}="${c}" style="background:${c}" title="${c}"></button>`).join('')
+    + `<label class="sw sw-plus" title="Add your own color"><span>＋</span><input type="color" data-plus="${kind}"></label>`;
+}
 const txDrafts = (() => { try { return JSON.parse(sessionStorage.getItem('pw-tx-drafts') || '{}'); } catch (e) { return {}; } })();
 const txKeep = () => { try { sessionStorage.setItem('pw-tx-drafts', JSON.stringify(txDrafts)); } catch (e) {} };
 function txDraw(ctx, L, W, H, imgs) {
@@ -9957,7 +9979,7 @@ async function bkWrite(b, i) {
   closeModal();
   openModal(`<div class="modal-wide-mark"></div><div class="modal-sticky"></div>
     <h2 style="margin:0 0 8px;">${blank ? '📄 Your page' : '✏️ Write on the picture'}</h2>
-    ${blank ? `<div class="tx-bar"><span class="layer-hint">Page color</span>${BK_PAGE_COLORS.map(c => `<button class="sw" data-pgc="${c}" style="background:${c}"></button>`).join('')}<label class="sw" title="Any color" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red); position:relative;"><input type="color" id="pgcPick" style="opacity:0; position:absolute; inset:0; width:100%; height:100%;"></label><span class="sep"></span><span class="layer-hint">Size</span>${Object.entries(BK_SIZES).map(([k, v]) => `<button class="btn-soft" data-pgs="${k}">${v[2]}</button>`).join('')}</div>` : ''}
+    ${blank ? `<div class="tx-bar"><span class="layer-hint">Page color</span><span class="sw-row" data-row="pgc"></span><span class="sep"></span><span class="layer-hint">Size</span>${Object.entries(BK_SIZES).map(([k, v]) => `<button class="btn-soft" data-pgs="${k}">${v[2]}</button>`).join('')}</div>` : ''}
     <div class="tx-bar">
       <button class="btn-yellow" id="txAdd">＋ Text</button>
       <button class="btn-yellow" id="txPic" title="Put a picture on the page (or paste with Ctrl+V / drop it here)">🖼 Picture</button><input type="file" id="txPicFile" accept="image/*" multiple hidden>
@@ -9970,13 +9992,13 @@ async function bkWrite(b, i) {
       <button class="btn-soft" data-txt="pen" title="Draw by hand">✎ Draw</button>
       <button class="btn-soft" data-txt="penarrow" title="Draw by hand, ending with an arrow head">✎➝ Hand arrow</button>
       <span class="sep"></span>
-      <span class="layer-hint">Color</span>${TX_COLORS.map(c => `<button class="sw" data-txc="${c}" style="background:${c}"></button>`).join('')}
+      <span class="layer-hint">Color</span><span class="sw-row" data-row="txc"></span>
     </div>
     <div class="tx-bar">
       <button class="btn-soft" data-txs="plain" title="Just the text">Aa</button>
       <button class="btn-soft" data-txs="box" title="Text on a board">▭ Board</button>
       <button class="btn-soft" data-txs="outline" title="Text with an outline">◌ Outline</button>
-      <span class="layer-hint">Board</span>${TX_COLORS.map(c => `<button class="sw" data-txb="${c}" style="background:${c}"></button>`).join('')}<span class="sep"></span>
+      <span class="layer-hint">Board</span><span class="sw-row" data-row="txb"></span><span class="sep"></span>
       <button class="btn-soft" id="txBold"><b>B</b></button>
       <button class="btn-soft" data-txa="right" title="Text to the right">⇥ Right</button>
       <button class="btn-soft" data-txa="center" title="Text in the middle">↔ Center</button>
@@ -9984,7 +10006,8 @@ async function bkWrite(b, i) {
       <button class="btn-soft" id="txSmall" title="Smaller / thinner">A−</button><button class="btn-soft" id="txBig" title="Bigger / thicker">A+</button>
       <button class="btn-soft" id="txDel" style="color:#f0a49a;" title="Delete what is chosen">🗑</button>
     </div>
-    <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""><svg id="txSvg" class="tx-svg"></svg><div class="sh-box" id="txBox" hidden><span class="sh-r" title="Drag to turn">⟳</span><span class="sh-x" title="Delete">✕</span><span class="sh-s" title="Drag to make bigger or smaller"></span></div></div></div>
+    <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""><svg id="txSvg" class="tx-svg"></svg><div class="sh-box" id="txBox" hidden><span class="sh-r" title="Drag to turn">⟳</span><span class="sh-x" title="Delete">✕</span><span class="sh-s" title="Drag to make bigger or smaller"></span></div>${blank ? '<span class="pg-h pg-e" data-pgh="e" title="Drag to make the page wider or narrower"></span><span class="pg-h pg-s" data-pgh="s" title="Drag to make the page taller or shorter"></span><span class="pg-h pg-se" data-pgh="se" title="Drag to change the page size"></span><div class="pg-prev" hidden></div>' : ''}</div></div>
+    ${blank ? '<div class="pg-bar tx-bar" id="pgBar" hidden><b>📄 Page</b><span class="sw-row" data-row="pgc"></span><span class="layer-hint">Drag the blue handles on the page edge to change its size</span></div>' : ''}</div>
     <p class="layer-hint" id="txHint" style="margin:8px 0 0;">Tap <b>＋ Text</b> and type, then drag it where you want. Drag the blue dot to resize.</p>
     <div class="modal-actions"><button class="btn-soft" id="txWipe" style="margin-right:auto;" title="Remove everything you added (you can still Undo)">🧹 Start over</button>${blank ? '<button class="btn-soft" id="txKill" style="color:#f0a49a;" title="Delete this whole page">🗑 Delete page</button>' : ''}<button class="btn-soft" id="txCancel">Cancel</button><button class="btn-yellow" id="txSave">Save</button></div>`, m => {
     document.getElementById('modal').classList.add('wide', 'big');
@@ -10002,9 +10025,8 @@ async function bkWrite(b, i) {
     makeBase();
     if (blank) {
       const paintPg = () => { m.querySelectorAll('[data-pgc]').forEach(x => x.classList.toggle('on', x.dataset.pgc === blank.c)); m.querySelectorAll('[data-pgs]').forEach(x => x.classList.toggle('on', BK_SIZES[x.dataset.pgs][0] === blank.W && BK_SIZES[x.dataset.pgs][1] === blank.H)); };
-      m.querySelectorAll('[data-pgc]').forEach(x => x.addEventListener('click', () => { blank.c = x.dataset.pgc; makeBase(); paintPg(); }));
-      m.querySelector('#pgcPick').addEventListener('input', e => { blank.c = e.target.value; makeBase(); paintPg(); });
-      m.querySelectorAll('[data-pgs]').forEach(x => x.addEventListener('click', () => { const z = BK_SIZES[x.dataset.pgs]; blank.W = z[0]; blank.H = z[1]; makeBase(); paintPg(); }));
+
+      m.querySelectorAll('[data-pgs]').forEach(x => x.addEventListener('click', () => { const z = BK_SIZES[x.dataset.pgs]; resizePage(z[0], z[1]); paintPg(); }));
       paintPg();
     }
     // 🖼 pictures on the page
@@ -10053,6 +10075,8 @@ async function bkWrite(b, i) {
       m.querySelectorAll('[data-txa]').forEach(x => x.classList.toggle('on', !!(L && L.align === x.dataset.txa)));
       hint.innerHTML = HINTS[tool];
       st.classList.toggle('drawing', tool !== 'move');
+      st.classList.toggle('pgsel', sel === '__page');
+      const pb = m.querySelector('#pgBar'); if (pb) pb.hidden = sel !== '__page';
     };
     const styleEl = (el, L) => {
       const W = st.clientWidth || 1, H = st.clientHeight || 1;
@@ -10210,7 +10234,7 @@ async function bkWrite(b, i) {
       if (tool === 'move' && e.target.closest('.tx-layer')) return;
       if (tool === 'move') {
         const g = e.target.closest && e.target.closest('[data-shape]');
-        if (!g) { sel = null; document.activeElement && document.activeElement.blur && document.activeElement.blur(); draw(); return; }
+        if (!g) { sel = blank ? '__page' : null; document.activeElement && document.activeElement.blur && document.activeElement.blur(); draw(); return; }
         e.preventDefault(); sel = g.dataset.shape; const L = cur(); draw();
         const s0 = frac(e), p0 = JSON.parse(JSON.stringify(L.p)); let moved = false;
         const mv = e2 => { const f = frac(e2), dx = f[0] - s0[0], dy = f[1] - s0[1]; if (Math.abs(dx) + Math.abs(dy) > 0.002) moved = true; L.p = p0.map(([x, y]) => [x + dx, y + dy]); drawSvg(); };
@@ -10238,8 +10262,47 @@ async function bkWrite(b, i) {
       };
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     });
+    // color rows (with your own colors) — one listener for all of them
+    const fillRows = () => {
+      m.querySelectorAll('[data-row="txc"]').forEach(r => r.innerHTML = txSwRow('txc', TX_COLORS));
+      m.querySelectorAll('[data-row="txb"]').forEach(r => r.innerHTML = txSwRow('txb', TX_COLORS));
+      m.querySelectorAll('[data-row="pgc"]').forEach(r => r.innerHTML = txSwRow('pgc', BK_PAGE_COLORS));
+      paintBar(); if (blank) m.querySelectorAll('[data-pgc]').forEach(x => x.classList.toggle('on', x.dataset.pgc === blank.c));
+    };
+    const useColor = (kind, c) => {
+      if (kind === 'txc') { color = c; withSel(L => L.color = color); paintBar(); }
+      else if (kind === 'txb') { bg = c; withSel(L => { if (L.type && L.type !== 'text') return; L.bg = bg; if (L.style === 'plain') L.style = 'box'; }); if (style === 'plain') style = 'box'; paintBar(); }
+      else if (kind === 'pgc' && blank) { blank.c = c; makeBase(); m.querySelectorAll('[data-pgc]').forEach(x => x.classList.toggle('on', x.dataset.pgc === blank.c)); }
+    };
+    m.addEventListener('click', e => { const t = e.target.closest('[data-txc],[data-txb],[data-pgc]'); if (!t) return; const kind = t.dataset.txc ? 'txc' : t.dataset.txb ? 'txb' : 'pgc'; useColor(kind, t.dataset[kind]); });
+    m.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.plus; if (k) useColor(k, e.target.value); });
+    m.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.plus; if (k) { txAddColor(e.target.value); fillRows(); useColor(k, e.target.value.toLowerCase()); toast('Color added ✓'); } });
+    // page size: keep everything where it is on the page
+    function resizePage(W2, H2) {
+      if (!blank) return;
+      W2 = Math.round(Math.max(300, Math.min(4000, W2))); H2 = Math.round(Math.max(300, Math.min(4000, H2)));
+      const kx = blank.W / W2, ky = blank.H / H2;
+      layers.forEach(L => {
+        if (L.type === 'arrow' || L.type === 'pen') L.p = L.p.map(([x, y]) => [x * kx, y * ky]);
+        else if (L.type === 'image') { L.x *= kx; L.y *= ky; L.w *= kx; }
+        else { L.x *= kx; L.y *= ky; L.fs *= kx; }
+      });
+      blank.W = W2; blank.H = H2; touch(); makeBase();
+    }
+    if (blank) {
+      const prev = st.querySelector('.pg-prev');
+      st.querySelectorAll('[data-pgh]').forEach(h => h.addEventListener('pointerdown', ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        const kind = h.dataset.pgh, sx = ev.clientX, sy = ev.clientY, sw = st.clientWidth, sh = st.clientHeight, k = blank.W / sw;
+        let nw = sw, nh = sh; prev.hidden = false; prev.style.width = sw + 'px'; prev.style.height = sh + 'px';
+        const mv = e2 => { nw = kind !== 's' ? Math.max(60, sw + e2.clientX - sx) : sw; nh = kind !== 'e' ? Math.max(60, sh + e2.clientY - sy) : sh; prev.style.width = nw + 'px'; prev.style.height = nh + 'px'; };
+        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); prev.hidden = true; if (nw !== sw || nh !== sh) { resizePage(nw * k, nh * k); toast('Page size changed'); } };
+        window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+      }));
+    }
     const withSel = f => { const L = cur(); if (L) { f(L); touch(); draw(); } };
     img.addEventListener('load', () => { NW = img.naturalWidth || 1000; NH = img.naturalHeight || 1000; draw(); });
+    fillRows();
     new ResizeObserver(draw).observe(st);
     m.querySelectorAll('[data-txt]').forEach(x => x.addEventListener('click', () => { tool = x.dataset.txt; if (tool !== 'move') sel = null; draw(); }));
     m.querySelector('#txAdd').addEventListener('click', () => {
@@ -10248,8 +10311,7 @@ async function bkWrite(b, i) {
       layers.push(L); sel = L.id; draw(); touch();
       st.querySelector(`.tx-layer[data-id="${L.id}"] .tx-t`).focus();
     });
-    m.querySelectorAll('[data-txc]').forEach(x => x.addEventListener('click', () => { color = x.dataset.txc; withSel(L => L.color = color); paintBar(); }));
-    m.querySelectorAll('[data-txb]').forEach(x => x.addEventListener('click', () => { bg = x.dataset.txb; withSel(L => { if (L.type && L.type !== 'text') return; L.bg = bg; if (L.style === 'plain') L.style = 'box'; }); if (style === 'plain') style = 'box'; paintBar(); }));
+
     m.querySelectorAll('[data-txs]').forEach(x => x.addEventListener('click', () => { style = x.dataset.txs; withSel(L => { if (!L.type || L.type === 'text') L.style = style; }); paintBar(); }));
     m.querySelector('#txBold').addEventListener('click', () => { bold = !bold; withSel(L => L.bold = !L.bold); paintBar(); });
     m.querySelectorAll('[data-txa]').forEach(x => x.addEventListener('click', () => withSel(L => { if (!L.type || L.type === 'text') L.align = L.align === x.dataset.txa ? '' : x.dataset.txa; })));
