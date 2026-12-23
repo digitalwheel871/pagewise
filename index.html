@@ -1087,7 +1087,11 @@
   .bk-zoom { position: absolute; bottom: 6px; right: 6px; background: rgba(0,0,0,.55); color: #fff; border: 0; border-radius: 8px; padding: 4px 7px; cursor: pointer; opacity: 0; transition: opacity .15s; }
   .bk-pg:hover .bk-zoom { opacity: 1; }
   .bk-copy { position: absolute; bottom: 6px; left: 6px; background: rgba(122,92,240,.92); color: #fff; border: 0; border-radius: 8px; padding: 5px 9px; font: 600 12.5px Inter, sans-serif; cursor: pointer; opacity: 0; transition: opacity .15s; }
-  .bk-pg:hover .bk-copy { opacity: 1; } .bk-copy.done { background: #22a06b; opacity: 1; }
+  .bk-pg:hover .bk-copy { opacity: 1; }
+  .bk-move { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+  .bk-pg:hover .bk-move { opacity: 1; }
+  .bk-move button { background: rgba(0,0,0,.62); color: #fff; border: 0; border-radius: 7px; min-width: 26px; height: 26px; font: 700 14px/1 Inter, sans-serif; cursor: pointer; }
+  .bk-move button:hover { background: #7a5cf0; } .bk-copy.done { background: #22a06b; opacity: 1; }
   .bk-cap { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-2); padding: 4px 3px 0; }
   .bk-cap b { color: #9cb8ff; }
   .bk-cap i { color: var(--text-3); font-style: normal; }
@@ -9633,7 +9637,7 @@ function bkRenderBook(b) {
   const grid = document.getElementById('bkGrid');
   const lab = i => b.labels && b.labels[i] != null ? b.labels[i] : null;
   grid.innerHTML = Array.from({ length: b.pages }, (_, i) => `<div class="bk-pg${bkSel.has(i) ? ' on' : ''}" data-bkpg="${i}">
-      <div class="bk-thumb"${b.kind === 'images' ? ' draggable="true"' : ''}>${b.kind === 'images' ? `<img src="${bkUrl(b.imgs[i].a)}" alt="" loading="lazy" draggable="false">` : '<canvas></canvas>'}<span class="bk-check">✓</span><button class="bk-zoom" data-bkzoom="${i}" title="Look closer">🔍</button>${b.kind === 'images' ? `<button class="bk-copy" data-bkcopy="${i}" title="Copy — then Ctrl+V in WhatsApp">📋 Copy</button>` : ''}</div>
+      <div class="bk-thumb"${b.kind === 'images' ? ' draggable="true"' : ''}>${b.kind === 'images' ? `<img src="${bkUrl(b.imgs[i].a)}" alt="" loading="lazy" draggable="false">` : '<canvas></canvas>'}<span class="bk-check">✓</span><button class="bk-zoom" data-bkzoom="${i}" title="Look closer">🔍</button>${b.kind === 'images' ? `<button class="bk-copy" data-bkcopy="${i}" title="Copy — then Ctrl+V in WhatsApp">📋 Copy</button><span class="bk-move"><button data-bkmv="first" data-i="${i}" title="Make it the first page">⇤</button><button data-bkmv="-1" data-i="${i}" title="One place earlier">‹</button><button data-bkmv="1" data-i="${i}" title="One place later">›</button><button data-bkdup="${i}" title="Duplicate this page">⧉</button></span>` : ''}</div>
       <div class="bk-cap"><span>#${i + 1}</span>${lab(i) != null ? `<b title="The book's page number">p. ${escapeHtml(lab(i))}</b>` : '<i>p. —</i>'}</div></div>`).join('');
   if (bkObserver) bkObserver.disconnect();
   if (b.kind === 'images') { bkAfterGrid(b); return; }
@@ -9751,6 +9755,32 @@ async function bkPdfOf(b, list) {
   return new Blob([await out.save()], { type: 'application/pdf' });
 }
 // 📋 copy one picture, full quality (with Clearer when it is on) — then Ctrl+V in WhatsApp
+// move a page: to the start, or one place earlier / later
+function bkMovePage(from, how) {
+  const b = books.find(x => x.id === bkOpenId); if (!b || !b.imgs[from]) return;
+  let to = how === 'first' ? 0 : from + (+how);
+  to = Math.max(0, Math.min(b.imgs.length - 1, to)); if (to === from) return;
+  const wasSel = [...bkSel].map(i => b.imgs[i]);
+  const [m] = b.imgs.splice(from, 1); b.imgs.splice(to, 0, m);
+  bkSel = new Set(wasSel.map(x => b.imgs.indexOf(x)));
+  bkSyncImg(b); save(); bkRenderBook(b); toast(to === 0 ? 'Now it is the first page' : 'Page moved');
+}
+// ⧉ duplicate a page — with its own copies of the files, so changing one never touches the other
+async function bkDupPage(i) {
+  const b = books.find(x => x.id === bkOpenId); if (!b || !b.imgs[i]) return;
+  try {
+    const assets = await bkAssets(); if (!assets) throw new Error('Not connected yet');
+    toast('Duplicating…');
+    const copyOf = async id => { const bl = await (await fetch(bkUrl(id))).blob(); const up = await assets.upload(bl, upName(`${b.name} - copy ${Date.now()}.${/png/.test(bl.type) ? 'png' : 'jpg'}`)); bkUrlCache[up.id] = up.url; return up.id; };
+    const src = b.imgs[i], dup = JSON.parse(JSON.stringify(src));
+    dup.a = await copyOf(src.a);
+    if (src.orig) dup.orig = await copyOf(src.orig);
+    if (dup.layers) for (const L of dup.layers) if (L.type === 'image') { L.a = await copyOf(L.a); L.id = 'i' + Date.now() + Math.random().toString(36).slice(2, 6); }
+    b.imgs.splice(i + 1, 0, dup);
+    bkSel = new Set([...bkSel].map(k => k > i ? k + 1 : k));
+    bkSyncImg(b); save(); bkRenderBook(b); toast('Page duplicated ✓');
+  } catch (e) { toastErr('Duplicate', e); }
+}
 function bkCopyPic(i, btn) {
   const b = books.find(x => x.id === bkOpenId); if (!b || !b.imgs[i]) return;
   const png = (async () => { let c = await bkRenderPage(b, i); if (bkWantsClear(b, i)) c = bkEnhance(c); return new Promise(r => c.toBlob(r, 'image/png')); })();
@@ -10011,6 +10041,7 @@ async function bkWrite(b, i) {
       <button class="btn-soft" data-txa="center" title="Text in the middle">↔ Center</button>
       <button class="btn-soft" data-txa="left" title="Text to the left">⇤ Left</button>
       <button class="btn-soft" id="txSmall" title="Smaller / thinner">A−</button><button class="btn-soft" id="txBig" title="Bigger / thicker">A+</button>
+      <button class="btn-soft" id="txDup" title="Duplicate what is chosen (Ctrl+D)">⧉ Duplicate</button>
       <button class="btn-soft" id="txDel" style="color:#f0a49a;" title="Delete what is chosen">🗑</button>
     </div>
     <div class="tx-stage-wrap"><div class="tx-stage" id="txStage"><img id="txImg" alt=""><svg id="txSvg" class="tx-svg"></svg><div class="sh-box" id="txBox" hidden><span class="sh-r" title="Drag to turn">⟳</span><span class="sh-x" title="Delete">✕</span><span class="sh-s" title="Drag to make bigger or smaller"></span></div>${blank ? '<span class="pg-h pg-e" data-pgh="e" title="Drag to make the page wider or narrower"></span><span class="pg-h pg-s" data-pgh="s" title="Drag to make the page taller or shorter"></span><span class="pg-h pg-se" data-pgh="se" title="Drag to change the page size"></span><div class="pg-prev" hidden></div>' : ''}</div></div>
@@ -10208,7 +10239,7 @@ async function bkWrite(b, i) {
         L.a = up.id; L.ar = c.height / c.width; L.enh = true;
         L.y += (oldH - L.w * L.ar) * NW / NH / 2;        // keep it centred where it was
         el.querySelector('img').src = bkUrl(L.a);
-        if (uploadedHere.has(oldA)) { uploadedHere.delete(oldA); try { await assets.delete(oldA); } catch (e) {} }
+        if (uploadedHere.has(oldA) && !layers.some(l => l.type === 'image' && l.a === oldA)) { uploadedHere.delete(oldA); try { await assets.delete(oldA); } catch (e) {} }
         touch(); draw(); toast('Clearer ✓');
       } catch (e) { toastErr('Clearer', e); }
       btn.textContent = '✨ Clearer';
@@ -10387,6 +10418,15 @@ async function bkWrite(b, i) {
     };
     m.querySelector('#txUndo').addEventListener('click', undo);
     m.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); undo(); } });
+    const dupSel = () => {
+      const L = cur(); if (!L) { toast('Choose something first (tap it)'); return; }
+      const D = JSON.parse(JSON.stringify(L)); D.id = (L.type === 'image' ? 'i' : L.type === 'arrow' || L.type === 'pen' ? 's' : 't') + Date.now() + Math.random().toString(36).slice(2, 5);
+      const dx = 0.03, dy = 0.03 * NW / NH;
+      if (D.type === 'arrow' || D.type === 'pen') D.p = D.p.map(([x, y]) => [x + dx, y + dy]); else { D.x += dx; D.y += dy; }
+      layers.push(D); sel = D.id; touch(); draw(); toast('Duplicated ✓');
+    };
+    m.querySelector('#txDup').addEventListener('click', dupSel);
+    m.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); dupSel(); } });
     const delSel = () => { if (!sel) return; layers = layers.filter(l => l.id !== sel); sel = null; touch(); draw(); };
     m.querySelector('#txDel').addEventListener('click', delSel);
     m.addEventListener('keydown', e => { if ((e.key === 'Delete' || e.key === 'Backspace') && sel && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); delSel(); } });
@@ -10994,6 +11034,8 @@ document.addEventListener('dragend', () => { bkDragFrom = null; document.querySe
   g('bkGrid').addEventListener('click', e => {
     const z = e.target.closest('[data-bkzoom]'); if (z) { e.stopPropagation(); bkZoom(+z.dataset.bkzoom); return; }
     const cpb = e.target.closest('[data-bkcopy]'); if (cpb) { e.stopPropagation(); bkCopyPic(+cpb.dataset.bkcopy, cpb); return; }
+    const mvb = e.target.closest('[data-bkmv]'); if (mvb) { e.stopPropagation(); bkMovePage(+mvb.dataset.i, mvb.dataset.bkmv); return; }
+    const dpb = e.target.closest('[data-bkdup]'); if (dpb) { e.stopPropagation(); bkDupPage(+dpb.dataset.bkdup); return; }
     const c = e.target.closest('[data-bkpg]'); if (!c) return;
     const i = +c.dataset.bkpg;
     if (e.shiftKey && bkLast != null) { const [a, z2] = [Math.min(bkLast, i), Math.max(bkLast, i)]; for (let k = a; k <= z2; k++) bkSel.add(k); }
