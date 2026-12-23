@@ -1136,6 +1136,8 @@
   .tx-layer.tx-pic.sel .tx-cl { display:block; }
   .tx-layer.tx-pic .tx-crop-b { position:absolute; left:92px; bottom:-15px; display:none; padding:4px 9px; border-radius:999px; background:#22a06b; color:#fff; font:700 12px/1 Inter, sans-serif; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; white-space:nowrap; }
   .tx-layer.tx-pic.sel .tx-crop-b { display:block; }
+  .tx-layer.tx-pic .tx-cp-b { position:absolute; left:170px; bottom:-15px; display:none; padding:4px 9px; border-radius:999px; background:#2f6fde; color:#fff; font:700 12px/1 Inter, sans-serif; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer; white-space:nowrap; }
+  .tx-layer.tx-pic.sel .tx-cp-b { display:block; }
   .tx-cropper { position:fixed; inset:24px; z-index:60; background:rgba(20,28,24,.97); border:1px solid var(--line); border-radius:14px; display:flex; flex-direction:column; padding:12px; }
   .tcr-head { display:flex; gap:8px; align-items:center; margin-bottom:10px; } .tcr-head b { flex:1; }
   .tcr-area { flex:1; display:flex; align-items:center; justify-content:center; overflow:auto; background:#0c0f0e; border-radius:10px; padding:20px; }
@@ -10263,7 +10265,7 @@ async function bkWrite(b, i) {
         let el = st.querySelector(`.tx-layer[data-id="${L.id}"]`);
         if (!el) {
           el = document.createElement('div'); el.className = 'tx-layer tx-pic'; el.dataset.id = L.id;
-          el.innerHTML = `<img src="${bkUrl(L.a)}" alt="" draggable="false"><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-x" title="Delete this picture">✕</span><span class="tx-r" title="Drag to turn">⟳</span><span class="tx-cl" title="Make this picture clearer">✨ Clearer</span><span class="tx-crop-b" title="Cut off the parts you don't want">✂ Crop</span>`;
+          el.innerHTML = `<img src="${bkUrl(L.a)}" alt="" draggable="false"><span class="tx-h" title="Drag to make bigger or smaller"></span><span class="tx-x" title="Delete this picture">✕</span><span class="tx-r" title="Drag to turn">⟳</span><span class="tx-cl" title="Make this picture clearer">✨ Clearer</span><span class="tx-crop-b" title="Cut off the parts you don't want">✂ Crop</span><span class="tx-cp-b" title="Copy this picture, then press Ctrl+V on any page">📋 Copy</span>`;
           st.insertBefore(el, svg); bindPic(el, L);
         }
         const W = st.clientWidth || 1, H = st.clientHeight || 1;
@@ -10329,6 +10331,7 @@ async function bkWrite(b, i) {
       el.addEventListener('pointerdown', ev => {
         if (ev.target.classList.contains('tx-x')) { ev.preventDefault(); ev.stopPropagation(); layers = layers.filter(l => l.id !== L.id); sel = null; touch(); draw(); return; }
         if (ev.target.classList.contains('tx-cl')) { ev.preventDefault(); ev.stopPropagation(); clearPic(L, el); return; }
+        if (ev.target.classList.contains('tx-cp-b')) { ev.preventDefault(); ev.stopPropagation(); copyItems([L.id]); return; }
         if (ev.target.classList.contains('tx-crop-b')) { ev.preventDefault(); ev.stopPropagation(); cropPic(L, el); return; }
         if (tool === 'move' && (ev.shiftKey || ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ev.stopPropagation(); const s0 = sel; sel = null; bandFrom(ev, () => { if (s0 && s0 !== '__page') msel.add(s0); msel.has(L.id) ? msel.delete(L.id) : msel.add(L.id); draw(); }, true); return; }
         drag(ev, ev.target.classList.contains('tx-h') ? 'size' : ev.target.classList.contains('tx-r') ? 'rot' : 'move');
@@ -10646,6 +10649,14 @@ async function bkWrite(b, i) {
       }
     });
     // Ctrl+C / Ctrl+V: copy things to another page (pictures too)
+    const copyItems = ids => {   // the 📋 Copy button
+      const items = layers.filter(l => ids.includes(l.id)).map(l => JSON.parse(JSON.stringify(l)));
+      const clip = { NW, NH, items, t: Date.now() };
+      try { localStorage.setItem('pw-txclip', JSON.stringify(clip)); } catch (err) {}
+      window.__txClip = clip;
+      try { navigator.clipboard.writeText('PAGEWISE-ITEMS'); } catch (err) {}
+      toast('Copied ✓ — open your page and press Ctrl+V');
+    };
     const onCopy = e => {
       if (!document.contains(st)) return;
       let ids = msel.size ? msel : (sel && sel !== '__page' ? new Set([sel]) : null);
