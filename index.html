@@ -2372,8 +2372,9 @@ async function remoteSave() {
   }
 }
 
+let saveBusy = 0;
 function save() {
-  clearTimeout(saveTimer);
+  clearTimeout(saveTimer); saveTimer = null;
   const okLocal = saveLocal();
   if (!store.ready) {
     localDirty = true;
@@ -2381,9 +2382,15 @@ function save() {
     return Promise.resolve(okLocal);
   }
   setSync('saving');
-  saveChain = saveChain.then(remoteSave);
+  saveBusy++;
+  saveChain = saveChain.then(remoteSave).then(r => { saveBusy--; return r; }, e => { saveBusy--; throw e; });
   return saveChain;
 }
+// never lose work: leaving the tab, minimising or closing → save straight away; closing while still saving → ask first
+const flushSave = () => { if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.dispatchEvent(new Event('input', { bubbles: true })); if (saveTimer) save(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+window.addEventListener('pagehide', flushSave);
+window.addEventListener('beforeunload', e => { flushSave(); if (saveBusy > 0 || saveTimer) { e.preventDefault(); e.returnValue = ''; } });
 
 function scheduleSave() {
   clearTimeout(saveTimer);
@@ -3165,6 +3172,7 @@ document.getElementById('backBtn').addEventListener('click', () => {
   closeModal(); closeDrawer();
   const h = location.hash.slice(1);
   // inside a notebook page: first step back is the notebook's page list
+  if (h.startsWith('nb-') && activeNotebook() && activeNotebook().doc) { save(); location.hash = 'bknotes'; return; }   // a note → back to the list of notes
   if (h.startsWith('nb-') && current > 0 && activeNotebook()) { current = 0; selectedId = null; render(); return; }
   backStack.pop();                       // the place we're on now
   const prev = backStack[backStack.length - 1] || 'home';
