@@ -10591,8 +10591,8 @@ async function bkWrite(b, i) {
       fitT = setTimeout(() => {
         const H = st.clientHeight; if (!H) return;
         let bottom = 0; st.querySelectorAll('.tx-layer').forEach(e => { bottom = Math.max(bottom, e.offsetTop + e.offsetHeight); });
-        if (bottom > H - 6) {
-          resizePage(blank.W, blank.H * (bottom + 40) / H);
+        if (bottom > H - 90) {   // always keep some empty room under the last line, like a notebook
+          resizePage(blank.W, blank.H * (bottom + 260) / H);
           const f = document.activeElement; setTimeout(() => { if (f && f.scrollIntoView) f.scrollIntoView({ block: 'nearest' }); }, 120);
         }
       }, 250);
@@ -10719,6 +10719,12 @@ async function bkWrite(b, i) {
       toast(`Pasted ${nidx.size} ✓ — drag to place them`);
       return true;
     };
+    // Enter (when you are not typing in a box) → a new line under everything, and the page gets longer
+    onKey( e => {
+      if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || !blank) return;
+      if (e.target.closest && e.target.closest('.tx-t, input, textarea, select, [contenteditable="true"], .tx-pick, .tx-cropper')) return;
+      e.preventDefault(); m.querySelector('#txAdd').click();
+    });
     onKey( e => { if (e.key === 'Escape' && tool !== 'move') { e.preventDefault(); tool = 'move'; sel = null; draw(); } });
     onKey( e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !(e.target.closest && e.target.closest('.tx-t'))) { e.preventDefault(); dupSel(); } });
     const delSel = () => {
