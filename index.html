@@ -1050,6 +1050,8 @@
   .pg-sep small { opacity: .7; font-weight: 600; }
   .pg-sep.pg-end { margin: 12px 0 14px; }
   .pg-sep.pg-end > span { background: #2f3a33; color: #cfc8ff; border: 1px solid rgba(207,200,255,.35); }
+  .pdf-cut { position: absolute; left: 0; right: 0; height: 0; border-top: 2px dashed #e5484d; pointer-events: none; z-index: 30; }
+  .pdf-cut span { position: absolute; right: 8px; top: -11px; background: #e5484d; color: #fff; font: 700 11px/1 Inter, sans-serif; padding: 4px 8px; border-radius: 999px; }
   .pg-len { border: 1px solid rgba(207,200,255,.45); background: transparent; color: #e8e3ff; font: 700 12px/1 Inter, sans-serif; padding: 5px 9px; border-radius: 999px; cursor: pointer; margin-right: 6px; }
   .pg-len:hover { background: rgba(207,200,255,.15); }
   .pg-next { border: 0; background: #e3b341; color: #2a2410; font: 700 12px/1 Inter, sans-serif; padding: 5px 9px; border-radius: 999px; cursor: pointer; margin-left: 4px; }
@@ -3572,6 +3574,19 @@ function fitCanvas() {
   }
   const want = Math.ceil(bottom);
   if (parseInt(c.style.minHeight, 10) !== want) c.style.minHeight = want + 'px';
+  drawPdfCuts(c);
+}
+// Notes: a line where each PDF page will end (the PDF is cut exactly there)
+const PDF_RATIO = (841.89 - 40) / (595.28 - 40);   // A4, with the 20pt margins
+function drawPdfCuts(c) {
+  c.querySelectorAll('.pdf-cut').forEach(x => x.remove());
+  const nb = typeof activeNotebook === 'function' ? activeNotebook() : null; if (!nb || !nb.doc || pdfExporting) return;
+  const wrap = c.closest('.canvas-wrap'); if (!wrap) return;
+  const step = PDF_RATIO * wrap.offsetWidth, H = c.offsetHeight / (parseFloat(c.style.zoom) || 1);
+  for (let k = 1; k * step - c.offsetTop < H - 4; k++) {
+    const d = document.createElement('div'); d.className = 'pdf-cut'; d.style.top = Math.round(k * step - c.offsetTop) + 'px';
+    d.innerHTML = `<span>End of PDF page ${k}</span>`; c.appendChild(d);
+  }
 }
 document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#canvas')) fitCanvas(); });
 // Pasting into the notebook keeps only the words — not the other site's font size, colours or widths
@@ -3866,7 +3881,7 @@ function renderInner() {
         ${p.elements.map(el => renderElement(el)).join('')}
       </div>
     </div>
-    <div class="pg-sep pg-end"><span><button class="pg-len" data-pglen="-1" title="Take a line off the end of this page">− line</button><button class="pg-len" data-pglen="1" title="Add a line at the end of this page">+ line</button> End of page ${current}${current < pages.length ? ` · <button class="pg-next" data-pgnext>Page ${current + 1} ↓</button>` : ''}</span></div>
+    <div class="pg-sep pg-end"><span><button class="pg-len" data-pglen="-1" title="Take a line off the end of this page">− line</button><button class="pg-len" data-pglen="1" title="Add a line at the end of this page">+ line</button>${current < pages.length ? `<button class="pg-next" data-pgnext>Page ${current + 1} ↓</button>` : ''}</span></div>
     <div class="btn-row">
       <button class="action btn-primary" id="saveBtn">Save</button>
       <button class="action btn-dup ${stripOpen ? 'on' : ''}" id="stripBtn" title="Show / hide the pages at the bottom"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="10" rx="2"/><path d="M5 18h3M10.5 18h3M16 18h3"/></svg> Pages</button>
@@ -7085,7 +7100,7 @@ async function downloadPdf(clean, list, sink) {
       let y0 = 0;
       while (y0 < end - 2) {
         let y1 = Math.min(end, y0 + maxPx);
-        if (y1 < end) {   // step back to a gap between items
+        if (y1 < end && !(activeNotebook() && activeNotebook().doc)) {   // (notebooks) step back to a gap between items — notes are cut exactly at the red lines
           for (let y = y1; y > y0 + maxPx * 0.5; y -= 3 * sc) { if (!real.some(b => b[0] < y && b[1] > y)) { y1 = Math.round(y); break; } }
         }
         const h = Math.max(1, Math.round(y1 - y0));
