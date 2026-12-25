@@ -7016,6 +7016,7 @@ async function downloadPdf(clean, list, sink) {
     const pageH = pdf.internal.pageSize.getHeight();
 
     const which = (list && list.length) ? list : pages.map((_, i) => i + 1);
+    let pdfPages = 0;
     for (let k = 0; k < which.length; k++) {
       const i = which[k];
       btn.textContent = `Preparing PDF… ${k + 1}/${which.length}`;
@@ -7048,13 +7049,33 @@ async function downloadPdf(clean, list, sink) {
           mk.style.background = 'transparent'; mk.style.boxShadow = 'none';
         });
       }
+      // where things sit on the page (so a long page is never cut through the middle of a text or a picture)
+      const tr = target.getBoundingClientRect(), sc0 = target.offsetWidth || 1;
+      const boxes0 = [...target.querySelectorAll('.el-wrap, .title-input')].map(w => {
+        let t = Infinity, b = -Infinity;
+        [w, ...w.querySelectorAll('img, .text-el, svg, table, .img-crop')].forEach(n => { const r = n.getBoundingClientRect(); if (r.height > 0) { t = Math.min(t, r.top); b = Math.max(b, r.bottom); } });
+        return [t - tr.top, b - tr.top];
+      }).filter(b => isFinite(b[0]) && b[1] > b[0]);
       const canvas = await html2canvas(target, { backgroundColor: '#ffffff', scale: 2, useCORS: true });
-      if (sink) shots.push(canvas);
-      const imgData = canvas.toDataURL('image/jpeg', 0.92);
-      const imgW = pageW - 40;
-      const imgH = canvas.height * (imgW / canvas.width);
-      if (k > 0) pdf.addPage();
-      pdf.addImage(imgData, 'JPEG', 20, 20, imgW, Math.min(imgH, pageH - 40));
+      const sc = canvas.width / sc0, boxes = boxes0.map(b => [b[0] * sc, b[1] * sc]);
+      // a long page keeps its real size and flows on to the next PDF page (like a document), instead of being squeezed into one
+      const imgW = pageW - 40, maxPx = Math.floor((pageH - 40) * canvas.width / imgW);
+      const end = boxes.length ? Math.min(canvas.height, Math.max(...boxes.map(b => b[1])) + 40 * sc) : canvas.height;
+      let y0 = 0;
+      while (y0 < end - 2) {
+        let y1 = Math.min(end, y0 + maxPx);
+        if (y1 < end) {   // step back to a gap between items
+          for (let y = y1; y > y0 + maxPx * 0.5; y -= 3 * sc) { if (!boxes.some(b => b[0] < y && b[1] > y)) { y1 = Math.round(y); break; } }
+        }
+        const h = Math.max(1, Math.round(y1 - y0));
+        const part = document.createElement('canvas'); part.width = canvas.width; part.height = h;
+        const px = part.getContext('2d'); px.fillStyle = '#ffffff'; px.fillRect(0, 0, part.width, h);
+        px.drawImage(canvas, 0, y0, canvas.width, h, 0, 0, canvas.width, h);
+        if (sink) shots.push(part);
+        if (pdfPages++ > 0) pdf.addPage();
+        pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 20, 20, imgW, h * imgW / canvas.width);
+        y0 = y1;
+      }
     }
     const nbName = ((activeNotebook() || {}).title || 'notebook').replace(/[\\/:*?"<>|]+/g, '').trim() || 'notebook';
     const part = which.length === pages.length ? '' : which.length === 1 ? ` - page ${which[0]}` : ` - pages ${which.length <= 6 ? which.join(',') : which[0] + '-' + which[which.length - 1]}`;
