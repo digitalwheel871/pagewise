@@ -7044,9 +7044,13 @@ async function downloadPdf(clean, list, sink) {
 
   try {
     const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
-    const pageW = pdf.internal.pageSize.getWidth();
-    const pageH = pdf.internal.pageSize.getHeight();
+    let pdf = null;   // made with the first page (so a short last page can be short)
+    const pageW = 595.28, pageH = 841.89;
+    const isNote = !!(activeNotebook() && activeNotebook().doc);
+    const newPdfPage = hPt => {
+      const size = [pageW, hPt], orient = hPt < pageW ? 'landscape' : 'portrait';
+      if (!pdf) pdf = new jsPDF({ unit: 'pt', format: size, orientation: orient }); else pdf.addPage(size, orient);
+    };
 
     const which = (list && list.length) ? list : pages.map((_, i) => i + 1);
     let pdfPages = 0;
@@ -7108,11 +7112,14 @@ async function downloadPdf(clean, list, sink) {
         const px = part.getContext('2d'); px.fillStyle = '#ffffff'; px.fillRect(0, 0, part.width, h);
         px.drawImage(canvas, 0, y0, canvas.width, h, 0, 0, canvas.width, h);
         if (sink) shots.push(part);
-        if (pdfPages++ > 0) pdf.addPage();
-        pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 20, 20, imgW, h * imgW / canvas.width);
+        // the last piece of a note page ends where the writing ends — no empty space before the next lesson
+        const hImg = h * imgW / canvas.width;
+        newPdfPage(isNote && y1 >= end ? Math.min(pageH, hImg + 40) : pageH); pdfPages++;
+        pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 20, 20, imgW, hImg);
         y0 = y1;
       }
     }
+    if (!pdf) newPdfPage(pageH);
     const nbName = ((activeNotebook() || {}).title || 'notebook').replace(/[\\/:*?"<>|]+/g, '').trim() || 'notebook';
     const part = which.length === pages.length ? '' : which.length === 1 ? ` - page ${which[0]}` : ` - pages ${which.length <= 6 ? which.join(',') : which[0] + '-' + which[which.length - 1]}`;
     if (sink) { btn.textContent = 'Saving…'; await sink(pdf.output('blob'), shots, nbName); return; }
