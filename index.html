@@ -1050,6 +1050,8 @@
   .pg-sep small { opacity: .7; font-weight: 600; }
   .pg-sep.pg-end { margin: 12px 0 14px; }
   .pg-sep.pg-end > span { background: #2f3a33; color: #cfc8ff; border: 1px solid rgba(207,200,255,.35); }
+  .pg-len { border: 1px solid rgba(207,200,255,.45); background: transparent; color: #e8e3ff; font: 700 12px/1 Inter, sans-serif; padding: 5px 9px; border-radius: 999px; cursor: pointer; margin-right: 6px; }
+  .pg-len:hover { background: rgba(207,200,255,.15); }
   .pg-next { border: 0; background: #e3b341; color: #2a2410; font: 700 12px/1 Inter, sans-serif; padding: 5px 9px; border-radius: 999px; cursor: pointer; margin-left: 4px; }
   .ps-del { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; background: #e5484d; color: #fff; border: 2px solid #1d2420; font: 700 10px/16px Inter, sans-serif; text-align: center; cursor: pointer; z-index: 2; opacity: .85; }
   .ps-del:hover { opacity: 1; transform: scale(1.1); }
@@ -3562,6 +3564,12 @@ function fitCanvas() {
   const c = document.getElementById('canvas'); if (!c) return;
   let bottom = 500;
   c.querySelectorAll('.el-wrap').forEach(w => { bottom = Math.max(bottom, w.offsetTop + w.offsetHeight + 60); });
+  const pg = typeof getPage === 'function' ? getPage() : null;
+  if (pg && pg.extra) {   // − line / + line under the page
+    let need = 120;
+    c.querySelectorAll('.el-wrap').forEach(w => { const e = pg.elements.find(x => x.id === w.dataset.el); if (e && (e.type === 'box' || e.type === 'line' || e.type === 'arrow')) return; need = Math.max(need, w.offsetTop + w.offsetHeight + 10); });
+    bottom = Math.max(need, bottom + pg.extra);
+  }
   const want = Math.ceil(bottom);
   if (parseInt(c.style.minHeight, 10) !== want) c.style.minHeight = want + 'px';
 }
@@ -3810,6 +3818,7 @@ function renderInner() {
     else if (el.type === 'line' || el.type === 'arrow') h = el.length + 40;
     maxBottom = Math.max(maxBottom, el.y + h + 60);
   });
+  // the page can be made shorter / longer by lines at its end (− / + under the page)
 
   const sideKeep = document.getElementById('editTools') ? document.getElementById('editTools').scrollTop : 0;
   pageArea.innerHTML = `
@@ -3857,7 +3866,7 @@ function renderInner() {
         ${p.elements.map(el => renderElement(el)).join('')}
       </div>
     </div>
-    <div class="pg-sep pg-end"><span>End of page ${current}${current < pages.length ? ` · <button class="pg-next" data-pgnext>Page ${current + 1} ↓</button>` : ''}</span></div>
+    <div class="pg-sep pg-end"><span><button class="pg-len" data-pglen="-1" title="Take a line off the end of this page">− line</button><button class="pg-len" data-pglen="1" title="Add a line at the end of this page">+ line</button> End of page ${current}${current < pages.length ? ` · <button class="pg-next" data-pgnext>Page ${current + 1} ↓</button>` : ''}</span></div>
     <div class="btn-row">
       <button class="action btn-primary" id="saveBtn">Save</button>
       <button class="action btn-dup ${stripOpen ? 'on' : ''}" id="stripBtn" title="Show / hide the pages at the bottom"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="10" rx="2"/><path d="M5 18h3M10.5 18h3M16 18h3"/></svg> Pages</button>
@@ -6811,6 +6820,15 @@ document.getElementById('nbDirSeg').addEventListener('click', e => {
   save(); render(); toast(nb.dir === 'rtl' ? 'New writing and pictures start from the right' : 'New writing and pictures start from the left');
 });
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-pgnext]') && current < pages.length) { current++; selectedId = null; render(); window.scrollTo(0, 0); } });
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-pglen]'); if (!b) return;
+  const p = getPage(); if (!p) return;
+  const cv = document.getElementById('canvas'), before = cv ? cv.offsetHeight : 0;
+  pushHistory(); p.extra = (p.extra || 0) + (+b.dataset.pglen) * 35; const y = window.scrollY;
+  render(); window.scrollTo(0, y);
+  const after = (document.getElementById('canvas') || {}).offsetHeight || 0;
+  if (+b.dataset.pglen < 0 && after >= before) { p.extra += 35; toast('The page can’t be shorter — something is written there'); } else scheduleSave();
+});
 document.getElementById('docSaveBtn').addEventListener('click', () => {
   const nb = activeNotebook(); if (!nb || !nb.doc) return;
   promptNoteWhere(nb, () => downloadPdf(false, null, async (blob, shots, name) => {
@@ -7051,21 +7069,24 @@ async function downloadPdf(clean, list, sink) {
       }
       // where things sit on the page (so a long page is never cut through the middle of a text or a picture)
       const tr = target.getBoundingClientRect(), sc0 = target.offsetWidth || 1;
+      const pgEls = (getPage() || { elements: [] }).elements;
+      const isDeco = w => { const id = w.dataset && w.dataset.el; const e = id && pgEls.find(x => x.id === id); return !!(e && (e.type === 'box' || e.type === 'line' || e.type === 'arrow')); };
       const boxes0 = [...target.querySelectorAll('.el-wrap, .title-input')].map(w => {
         let t = Infinity, b = -Infinity;
         [w, ...w.querySelectorAll('img, .text-el, svg, table, .img-crop')].forEach(n => { const r = n.getBoundingClientRect(); if (r.height > 0) { t = Math.min(t, r.top); b = Math.max(b, r.bottom); } });
-        return [t - tr.top, b - tr.top];
+        return [t - tr.top, b - tr.top, isDeco(w)];
       }).filter(b => isFinite(b[0]) && b[1] > b[0]);
       const canvas = await html2canvas(target, { backgroundColor: '#ffffff', scale: 2, useCORS: true });
-      const sc = canvas.width / sc0, boxes = boxes0.map(b => [b[0] * sc, b[1] * sc]);
+      const sc = canvas.width / sc0, boxes = boxes0.map(b => [b[0] * sc, b[1] * sc, b[2]]);
       // a long page keeps its real size and flows on to the next PDF page (like a document), instead of being squeezed into one
       const imgW = pageW - 40, maxPx = Math.floor((pageH - 40) * canvas.width / imgW);
-      const end = boxes.length ? Math.min(canvas.height, Math.max(...boxes.map(b => b[1])) + 40 * sc) : canvas.height;
+      const real = boxes.filter(b => !b[2]);   // writing, pictures, tables — not the colour boxes behind them
+      const end = (real.length ? Math.min(canvas.height, Math.max(...real.map(b => b[1])) + 24 * sc) : boxes.length ? Math.min(canvas.height, Math.max(...boxes.map(b => b[1])) + 24 * sc) : canvas.height);
       let y0 = 0;
       while (y0 < end - 2) {
         let y1 = Math.min(end, y0 + maxPx);
         if (y1 < end) {   // step back to a gap between items
-          for (let y = y1; y > y0 + maxPx * 0.5; y -= 3 * sc) { if (!boxes.some(b => b[0] < y && b[1] > y)) { y1 = Math.round(y); break; } }
+          for (let y = y1; y > y0 + maxPx * 0.5; y -= 3 * sc) { if (!real.some(b => b[0] < y && b[1] > y)) { y1 = Math.round(y); break; } }
         }
         const h = Math.max(1, Math.round(y1 - y0));
         const part = document.createElement('canvas'); part.width = canvas.width; part.height = h;
