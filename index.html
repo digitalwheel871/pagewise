@@ -6318,14 +6318,16 @@ function attachHandlers(p) {
       // empty text boxes left behind ("Write here…") are cleared, so the new one goes on the next line after what you wrote
       const blankTxt = e => e.type === 'text' && !String(e.text || '').replace(/Write here\.\.\./, '').trim() && !(e.html && e.html.replace(/<[^>]*>/g, '').trim());
       if (el.type === 'text') p.elements = p.elements.filter(e => !blankTxt(e));
-      if (p.elements.length) el.y = Math.max(...p.elements.map(e => (e.y || 0) + elH(e))) + (el.type === 'text' ? 8 : 24);
       if (nbRtl()) {   // the note starts from the right
         if (el.type === 'text') el.align = 'right';
         el.x = nbStartX(el.type === 'table' ? el.cols * el.cellW : el.width || el.length || 160);
       }
-      p.elements.push(el);
-      selectedId = el.id;
-      render();
+      if (!nbInsertHere(p, el)) {   // (a note: where you are — otherwise under what is already there)
+        if (p.elements.length) el.y = Math.max(...p.elements.map(e => (e.y || 0) + elH(e))) + (el.type === 'text' ? 8 : 24);
+        p.elements.push(el);
+        selectedId = el.id;
+        render();
+      }
       if (el.type === 'text') setTimeout(() => { const t = document.querySelector(`[data-textedit="${el.id}"]`); if (t) { t.focus(); t.scrollIntoView({ block: 'nearest' }); } }, 60);   // ready to type straight away
     });
   });
@@ -6818,6 +6820,36 @@ document.addEventListener('pointerup', () => {
   }
 });
 
+// Notes: new writing / pasted pictures go where you are (the line you clicked, or right under the item you clicked),
+// and what is below moves down — like a document
+let nbAnchor = null;   // { pid, y } or { pid, after: elementId }
+function nbAnchorY() {
+  const nb = activeNotebook(), p = getPage(); if (!nb || !nb.doc || !p || !nbAnchor || nbAnchor.pid !== p.id) return null;
+  if (nbAnchor.after) { const el = p.elements.find(x => x.id === nbAnchor.after); const w = el && document.querySelector(`[data-el="${el.id}"]`); if (!el || !w) return null; return Math.round((el.y || 0) + w.offsetHeight + 8); }
+  return nbAnchor.y;
+}
+function nbInsertHere(p, el) {
+  const y0 = nbAnchorY(); if (y0 == null) return false;
+  el.y = y0;
+  const below = p.elements.filter(e => (e.y || 0) >= y0 - 2);   // what was already there under this line
+  p.elements.push(el); selectedId = el.id; render();
+  nbAnchor = { pid: p.id, after: el.id };
+  const push = () => {
+    const w = document.querySelector(`[data-el="${el.id}"]`), h = (w && w.offsetHeight) || (el.type === 'image' ? el.width * 0.75 : 40);
+    if (below.length) { below.forEach(e => { e.y = (e.y || 0) + h + 8; }); render(); scheduleSave(); }
+  };
+  const im = el.type === 'image' && document.querySelector(`[data-el="${el.id}"] img`);
+  if (im && !im.complete) { im.addEventListener('load', push, { once: true }); im.addEventListener('error', push, { once: true }); } else push();
+  return true;
+}
+document.addEventListener('pointerdown', e => {
+  const c = e.target.closest && e.target.closest('#canvas'); if (!c) return;
+  const nb = activeNotebook(), p = getPage(); if (!nb || !nb.doc || !p) return;
+  const w = e.target.closest('.el-wrap'); const el = w && p.elements.find(x => x.id === w.dataset.el);
+  if (el && el.type !== 'box') { nbAnchor = { pid: p.id, after: el.id }; return; }
+  const r = c.getBoundingClientRect(), z = parseFloat(c.style.zoom) || 1, y = (e.clientY - r.top) / z;
+  if (y >= 0) nbAnchor = { pid: p.id, y: Math.max(0, Math.floor(y / 28) * 28 + 2) };
+}, true);
 function nbRtl() { const nb = activeNotebook(); return !!(nb && nb.dir === 'rtl'); }
 function nbStartX(w) { const c = document.getElementById('canvas'); const W = c ? c.clientWidth : 760; return Math.max(0, Math.round(W - (w || 160) - 30)); }
 document.getElementById('nbDirSeg').addEventListener('click', e => {
@@ -12354,8 +12386,8 @@ GROUP_ORDER.push('Files');
           pushHistory();
           const el = newElement('image');
           el.src = small; el.x = pt ? pt.x + i * 20 : (nbRtl() ? nbStartX(el.width) : 30); el.y = y + i * 20;
-          pg.elements.push(el); selectedId = el.id;
-          render(); scheduleSave();
+          if (pt || !nbInsertHere(pg, el)) { pg.elements.push(el); selectedId = el.id; render(); }
+          scheduleSave();
         };
         r.readAsDataURL(f);
       });
