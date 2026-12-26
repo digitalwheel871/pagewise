@@ -752,6 +752,8 @@
   html.no-ai [data-ai], html.no-ai #aiPanel { display:none !important; }
   #drvGate { position:fixed; inset:0; z-index:9999; background:rgba(12,18,16,.82); backdrop-filter:blur(6px); display:none; align-items:center; justify-content:center; }
   #drvGate.open { display:flex; }
+  #drvPill { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:9998; background:#3d3591; color:#fff; font:600 14px/1 Inter, sans-serif; padding:12px 18px; border-radius:999px; box-shadow:0 6px 20px rgba(0,0,0,.35); display:none; }
+  #drvPill.open { display:block; }
   .drv-card { background:#26332e; border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:30px 28px; width:min(420px,92vw); text-align:center; color:#e8efe9; box-shadow:0 20px 60px rgba(0,0,0,.45); }
   .drv-card h2 { margin:8px 0 8px; font-size:21px; } .drv-card p { opacity:.8; font-size:14px; line-height:1.55; margin:0 0 18px; }
   .drv-ico { font-size:38px; }
@@ -1981,15 +1983,41 @@ const DRV = (() => {
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: GOOGLE_CLIENT_ID, scope: SCOPE,
       callback: r => {
-        if (r && r.access_token) { saveTok({ t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 }); hideGate(); const w = waiters; waiters = []; w.forEach(f => f(r.access_token)); }
-        else gateMsg('Sign-in did not finish — press the button again.');
+        if (r && r.access_token) { saveTok({ t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 }); hideGate(); hidePill(); const w = waiters; waiters = []; w.forEach(f => f(r.access_token)); }
+        else { hidePill(); if (!validTok()) { showGate(); gateMsg('Sign-in did not finish — press the button again.'); } }
       },
-      error_callback: () => gateMsg('Sign-in was closed — press the button again.'),
+      error_callback: () => { hidePill(); if (!validTok()) { showGate(); gateMsg('Sign-in was closed — press the button again.'); } },
     });
   }
+  // Staying connected: Google gives a website about an hour at a time (a site with no server of its own can't get longer).
+  // Before it runs out, your next click renews it (a small Google window may flash for a second) — no sign-in card.
+  let armed = false;
+  function armRefresh() {
+    if (armed || !localStorage.getItem(LSK + '-ok') || !tokenClient) return false;
+    armed = true;
+    const go = () => {
+      window.removeEventListener('pointerdown', go, true); window.removeEventListener('keydown', go, true); armed = false;
+      try { tokenClient.requestAccessToken({ prompt: '', login_hint: 'digitalwheel871@gmail.com' }); } catch (e) { if (!validTok()) showGate(); }
+    };
+    window.addEventListener('pointerdown', go, true); window.addEventListener('keydown', go, true);
+    return true;
+  }
+  function showPill() {
+    let p = document.getElementById('drvPill');
+    if (!p) { p = document.createElement('div'); p.id = 'drvPill'; p.textContent = '☁️ Tap anywhere to keep saving to Google Drive'; document.body.appendChild(p); }
+    p.classList.add('open');
+  }
+  function hidePill() { const p = document.getElementById('drvPill'); if (p) p.classList.remove('open'); }
+  if (localStorage.getItem(LSK + '-ok')) initClient().catch(() => {});
+  setInterval(() => { const t = tok || (() => { try { return JSON.parse(localStorage.getItem(LSK + '-tok') || 'null'); } catch (e) { return null; } })(); if (t && t.exp - Date.now() < 12 * 60000) armRefresh(); }, 60000);
   function getToken() {
     const t = validTok(); if (t) return Promise.resolve(t);
-    return new Promise(res => { waiters.push(res); showGate(); });
+    return new Promise(res => {
+      waiters.push(res);
+      if (!localStorage.getItem(LSK + '-ok')) { showGate(); return; }
+      // signed in before: one tap renews it — your work is kept on this device meanwhile
+      initClient().then(() => { if (validTok()) return; if (armRefresh() || armed) showPill(); else showGate(); }).catch(() => showGate());
+    });
   }
   // the sign-in card
   function showGate() {
@@ -3529,8 +3557,9 @@ document.getElementById('nbSetBtn')?.addEventListener('click', () => { const t =
 // tap the empty dark area around the page → the side settings close
 document.addEventListener('pointerdown', e => {
   if (typeof settingsOpen === 'undefined' || !settingsOpen || !document.body.classList.contains('on-nb')) return;
-  const t = e.target; if (!t || !t.matches) return;
-  if (!t.matches('html, body, .app-body, .wrap, #viewApp, #notebookMode, #nbEditor, #pageArea, .canvas-wrap, .nb-head, .nb-title-row, .nav, .nav-left, .nav-mid, .global-bar')) return;
+  const t = e.target; if (!t || !t.closest) return;
+  if (!document.body.classList.contains('side-set')) return;   // only the side panel (not the one under the page)
+  if (t.closest('#editTools, #setToggle, #nbSetBtn, #modalBack, .modal-back, .pop, .img-menu, .toast, #toast, #drvGate, .fmt-bar, .sel-pop')) return;
   const b = document.getElementById('setToggle'); if (b) b.click();
 });
 function zoomFit() {
@@ -3908,6 +3937,11 @@ function renderInner() {
     b.classList.toggle('on', settingsOpen);
     b.textContent = '⚙ Settings ' + (settingsOpen ? '▴' : '▾');
     document.getElementById('editTools').hidden = !settingsOpen;
+    if (!settingsOpen) {   // closing it folds Tools, Layers, Crop… so it opens tidy next time
+      toolsOpen = false; layersOpen = false; imgOpen = { crop: false, color: false };
+      ['toolsBody', 'layersBody'].forEach(id => { const x = document.getElementById(id); if (x) x.hidden = true; });
+      document.querySelectorAll('#editTools .shp-chev.open').forEach(x => x.classList.remove('open'));
+    }
     applyZoom();
     if (settingsOpen) renderSettingsPanel(p);
   });
