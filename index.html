@@ -7922,7 +7922,7 @@ async function nbRestore(id) {
   const nb = notebooks.find(x => x.id === id); if (!nb) return;
   if (!DRIVE_MODE || !store.db) { toast('Older versions come from Google Drive — wait until it says “Saved”'); return; }
   const base = 'data/users/' + store.uid;
-  openModal(`<div class="modal-wide-mark"></div><h2>🛟 Older versions — ${escapeHtml(nb.title || 'Note')}</h2>
+  openModal(`<div class="modal-wide-mark"></div><div style="display:flex; align-items:center; gap:10px;"><h2 style="flex:1; margin:0;">🛟 Older versions — ${escapeHtml(nb.title || 'Note')}</h2><button data-close title="Close" aria-label="Close" style="width:34px; height:34px; border-radius:50%; border:0; background:#e5484d; color:#fff; font:700 16px/1 Inter, sans-serif; cursor:pointer; flex:none;">✕</button></div>
     <p style="margin:0 0 8px; opacity:.8;">Each line is a copy Google Drive kept. Press <b>Bring back</b> on the one you want — what is there now stays as a copy too, so nothing is lost.</p>
     <div id="rvView" hidden style="margin:0 0 10px; border-radius:10px; background:#1b211e; padding:10px;">
       <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;"><b id="rvViewT" style="flex:1;"></b><button class="btn-yellow" id="rvViewBack" style="padding:6px 12px;">Bring back this one</button><button class="btn-soft" id="rvViewX" style="padding:6px 12px;">✕ Close view</button></div>
