@@ -2186,7 +2186,17 @@ const DRV = (() => {
     await start(); const p = rel(docPath), e = idx[p]; if (!e) return null;
     const r = await api('GET', `files/${e.id}/revisions/${revId}?alt=media`); return r.ok ? r.json() : null;
   }
-  return { start, getToken, folders: () => folders, assets, db, BASE, revisions, revision };
+  // a file the site put in Drive's Bin (e.g. a picture of an older version): take it out of the Bin and read it
+  async function fromBin(docPath) {
+    await start(); const p = rel(docPath);
+    if (idx[p]) return readDoc(p);
+    const hit = await listAll(`appProperties has { key='p' and value=${q(p)} } and ${q(folders.data)} in parents`, 'id,modifiedTime,trashed');
+    const f = hit.sort((a, b) => (b.modifiedTime > a.modifiedTime ? 1 : -1))[0]; if (!f) return null;
+    if (f.trashed) await api('PATCH', `files/${f.id}?fields=id`, JSON.stringify({ trashed: false }), { 'Content-Type': 'application/json' });
+    idx[p] = { id: f.id, m: f.modifiedTime };
+    const r = await api('GET', `files/${f.id}?alt=media`); return r.ok ? r.json() : null;
+  }
+  return { start, getToken, folders: () => folders, assets, db, BASE, revisions, revision, fromBin };
 })();
 </script>
 <script>
@@ -7961,7 +7971,7 @@ async function nbRestore(id) {
       m.querySelector('#rvViewT').textContent = `Page ${x.i + 1} · ${fmt(x.r.modifiedTime)} · ${(x.page.elements || []).length} items`;
       m.querySelector('#rvViewBack').onclick = () => list.querySelector(`[data-rv="${k}"]`).click();
       const els = JSON.parse(JSON.stringify(x.page.elements || []));
-      await Promise.all(els.map(async e => { if (e.type === 'image' && !e.src && e.srcRef) { try { const d = await store.db.doc(base + '/' + e.srcRef).get(); if (d.exists) e.src = d.data().src; } catch (err) {} } }));
+      await Promise.all(els.map(async e => { if (e.type === 'image' && !e.src && e.srcRef) { try { const d = await DRV.fromBin(base + '/' + e.srcRef); if (d) e.src = d.src; } catch (err) {} } }));
       const H = Math.max(500, ...els.map(e => (e.y || 0) + (e.type === 'image' ? (e.width || 160) * 0.8 : e.type === 'box' ? e.height : 60)));
       const keepSel = selectedId; selectedId = null;
       const W = vbox.clientWidth || 700, sc = Math.min(1, W / 780);
@@ -7976,7 +7986,7 @@ async function nbRestore(id) {
       const page = JSON.parse(JSON.stringify(x.page)); let missing = 0;
       await Promise.all((page.elements || []).map(async e => {
         if (e.type === 'image' && !e.src && e.srcRef) {
-          try { const d = await store.db.doc(base + '/' + e.srcRef).get(); if (d.exists && d.data().src) e.src = d.data().src; else missing++; } catch (err) { missing++; }
+          try { const d = await DRV.fromBin(base + '/' + e.srcRef); if (d && d.src) e.src = d.src; else missing++; } catch (err) { missing++; }
           delete e.srcRef;
         }
       }));
