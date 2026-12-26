@@ -1687,6 +1687,7 @@
         <span style="flex:1;"></span>
         <span class="sync-state" data-sync></span>
         <button class="nav-btn" id="saveProjectBtn">Save project</button>
+        <button class="nav-btn" id="docVerBtn" hidden title="Get back an older version">🛟 Versions</button>
         <button class="nav-btn" id="docSaveBtn" hidden style="background:#e3b341; color:#2a2410; border-color:#e3b341; font-weight:700;">📄 Save as PDF</button>
         <button class="nav-btn" id="downloadPdfBtn">Download as PDF</button>
       </div>
@@ -2132,7 +2133,7 @@ const DRV = (() => {
           });
         },
         delete() {
-          return serial(p, async () => { await start(); const e = idx[p]; if (!e) return; await api('DELETE', `files/${e.id}`); delete idx[p]; idel('docs', p); });
+          return serial(p, async () => { await start(); const e = idx[p]; if (!e) return; await api('PATCH', `files/${e.id}?fields=id`, JSON.stringify({ trashed: true }), { 'Content-Type': 'application/json' }); delete idx[p]; idel('docs', p); });
         },
       };
     },
@@ -2176,7 +2177,16 @@ const DRV = (() => {
   };
   const user = { id: async () => 'me' };
   window.claude = { use: async name => name === 'db' ? db : name === 'user' ? user : name === 'assets' ? assets : null };
-  return { start, getToken, folders: () => folders, assets, db, BASE };
+  async function revisions(docPath) {
+    await start(); const p = rel(docPath), e = idx[p]; if (!e) return [];
+    const r = await api('GET', `files/${e.id}/revisions?pageSize=200&fields=revisions(id,modifiedTime,size)`);
+    const j = await r.json(); return (j.revisions || []).slice().reverse();
+  }
+  async function revision(docPath, revId) {
+    await start(); const p = rel(docPath), e = idx[p]; if (!e) return null;
+    const r = await api('GET', `files/${e.id}/revisions/${revId}?alt=media`); return r.ok ? r.json() : null;
+  }
+  return { start, getToken, folders: () => folders, assets, db, BASE, revisions, revision };
 })();
 </script>
 <script>
@@ -2431,6 +2441,7 @@ async function remoteSave() {
       }
     }
     setSync('cloud');
+    if (!saveTimer && saveBusy <= 1) { try { localStorage.removeItem('pw-unsynced'); } catch (e) {} }
     return true;
   } catch (e) {
     console.error('save failed', e);
@@ -2445,6 +2456,7 @@ let saveBusy = 0;
 function save() {
   clearTimeout(saveTimer); saveTimer = null;
   const okLocal = saveLocal();
+  if (okLocal && store.ready) { try { localStorage.setItem('pw-unsynced', String(Date.now())); } catch (e) {} }   // cleared once Drive has it
   if (!store.ready) {
     localDirty = true;
     if (syncMode !== 'loading') setSync(okLocal ? 'local' : 'error', okLocal ? '' : 'Not saved — storage full');
@@ -2548,6 +2560,15 @@ async function connectAccount() {
     } else {
       Object.entries(docsById).forEach(([id, d]) => { lastSaved[id] = JSON.stringify(d); });
       const data = hydrateFromRemote(docsById);
+      // work on this device that never reached Drive (the connection ran out, then the page was reloaded) wins over Drive's older copy
+      const unsynced = (() => { try { return localStorage.getItem('pw-unsynced'); } catch (e) { return null; } })();
+      const localNbs = unsynced && Array.isArray(notebooks) && notebooks.length ? notebooks : null;
+      if (localNbs) {
+        try { localStorage.setItem('pw-before-merge', JSON.stringify({ t: Date.now(), drive: data.notebooks.map(n => ({ id: n.id, title: n.title, pages: n.pages })) })); } catch (e) {}
+        const byId = Object.fromEntries(localNbs.map(n => [n.id, n]));
+        data.notebooks = [...localNbs, ...data.notebooks.filter(n => !byId[n.id])];
+        setTimeout(() => { toast('Your latest work on this device was kept and saved to Drive ✓'); scheduleSave(); }, 1500);
+      }
       notebooks = data.notebooks; siteName = data.name; customColors = data.customColors;
       homeBg = data.homeBg; bgRecent = data.bgRecent; bgImages = data.bgImages;
       shortcuts = data.shortcuts;
@@ -3783,6 +3804,7 @@ function renderInner() {
   if (isDoc) { prevBtn.disabled = current <= 1; document.getElementById('indexBtn').style.display = 'none'; }
   { const bl = document.getElementById('nbBackLink'); bl.href = isDoc ? '#bknotes' : '#notebook'; bl.innerHTML = isDoc ? '&larr; All notes' : '&larr; All notebooks'; }
   document.getElementById('docSaveBtn').hidden = !isDoc;
+  document.getElementById('docVerBtn').hidden = !isDoc;
   { const ds = document.getElementById('nbDirSeg'); ds.hidden = !isDoc; ds.querySelectorAll('[data-nbdir]').forEach(b => b.classList.toggle('on', (nb.dir || 'ltr') === b.dataset.nbdir)); }
   document.getElementById('downloadPdfBtn').style.display = isDoc ? 'none' : '';
   document.getElementById('deleteNbBtn').textContent = isDoc ? 'Delete note' : 'Delete notebook';
@@ -6910,6 +6932,7 @@ document.addEventListener('click', e => {
   const after = (document.getElementById('canvas') || {}).offsetHeight || 0;
   if (+b.dataset.pglen < 0 && after >= before) { p.extra += 35; toast('The page can’t be shorter — something is written there'); } else scheduleSave();
 });
+document.getElementById('docVerBtn').addEventListener('click', () => { const nb = activeNotebook(); if (nb) nbRestore(nb.id); });
 document.getElementById('docSaveBtn').addEventListener('click', () => {
   const nb = activeNotebook(); if (!nb || !nb.doc) return;
   promptNoteWhere(nb, () => downloadPdf(false, null, async (blob, shots, name) => {
@@ -7884,6 +7907,8 @@ ITEM_ACTIONS.note = {
     openNotebook(id, 1);
     setTimeout(() => downloadPdf(false), 700);
   },
+  tools: [['versions', '🛟', 'Get back an older version']],
+  tool(id, k) { if (k === 'versions') nbRestore(id); },
   remove(id) {
     const n = notebooks.find(x => x.id === id); if (!n) return;
     openModal(`<h2>Delete “${escapeHtml(n.title || 'note')}”?</h2><p>Its ${n.pages.length} page${n.pages.length === 1 ? '' : 's'} will be deleted. PDFs you already saved stay.</p>
@@ -7892,6 +7917,55 @@ ITEM_ACTIONS.note = {
     });
   },
 };
+// 🛟 Get back an older version of a note — Google Drive keeps the earlier copies of each page
+async function nbRestore(id) {
+  const nb = notebooks.find(x => x.id === id); if (!nb) return;
+  if (!DRIVE_MODE || !store.db) { toast('Older versions come from Google Drive — wait until it says “Saved”'); return; }
+  const base = 'data/users/' + store.uid;
+  openModal(`<div class="modal-wide-mark"></div><h2>🛟 Older versions — ${escapeHtml(nb.title || 'Note')}</h2>
+    <p style="margin:0 0 8px; opacity:.8;">Each line is a copy Google Drive kept. Press <b>Bring back</b> on the one you want — what is there now stays as a copy too, so nothing is lost.</p>
+    <div id="rvList" style="max-height:60vh; overflow:auto;"><p>Looking in Google Drive…</p></div>
+    <div class="modal-actions"><button class="btn-soft" data-close>Close</button></div>`, async m => {
+    m.classList.add('wide');
+    const list = m.querySelector('#rvList'); const rows = [];
+    const words = pg => { for (const e of (pg.elements || [])) { const t = (e.text || '').replace(/Write here\.\.\./, '').trim(); if (t) return t.slice(0, 60); } return ''; };
+    try {
+      for (let i = 0; i < nb.pages.length; i++) {
+        const pg = nb.pages[i];
+        const revs = (await DRV.revisions(base + '/page-' + pg.id)).slice(0, 40);
+        await Promise.all(revs.map(async r => { try { const d = await DRV.revision(base + '/page-' + pg.id, r.id); if (d && d.page) rows.push({ i, pg, r, page: d.page }); } catch (e) {} }));
+      }
+    } catch (e) { list.innerHTML = '<p>Couldn’t read Google Drive — try again in a minute.</p>'; return; }
+    if (!rows.length) { list.innerHTML = '<p>No older copies were found.</p>'; return; }
+    rows.sort((a, b) => a.i - b.i || (b.r.modifiedTime > a.r.modifiedTime ? 1 : -1));
+    const fmt = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    list.innerHTML = rows.map((x, k) => {
+      const nowCount = (x.pg.elements || []).length, n = (x.page.elements || []).length;
+      return `<div style="display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid rgba(128,128,128,.25);">
+        <span style="min-width:62px; font-weight:700;">Page ${x.i + 1}</span>
+        <span style="min-width:120px;">${fmt(x.r.modifiedTime)}</span>
+        <span style="min-width:80px;${n > nowCount ? ' color:#1f9d55; font-weight:700;' : ''}">${n} item${n === 1 ? '' : 's'}${n > nowCount ? ' ▲' : ''}</span>
+        <span style="flex:1; opacity:.8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" dir="auto">${escapeHtml(x.page.title || '')} ${escapeHtml(words(x.page))}</span>
+        <button class="btn-yellow" data-rv="${k}" style="padding:6px 12px;">Bring back</button></div>`;
+    }).join('') + `<p style="opacity:.7; font-size:13px; margin-top:8px;">Now: ${nb.pages.map((p, i) => `page ${i + 1} has ${(p.elements || []).length} items`).join(' · ')}. ▲ = more than now.</p>`;
+    list.querySelectorAll('[data-rv]').forEach(b => b.addEventListener('click', async () => {
+      const x = rows[+b.dataset.rv]; b.disabled = true; b.textContent = 'Bringing back…';
+      const page = JSON.parse(JSON.stringify(x.page)); let missing = 0;
+      await Promise.all((page.elements || []).map(async e => {
+        if (e.type === 'image' && !e.src && e.srcRef) {
+          try { const d = await store.db.doc(base + '/' + e.srcRef).get(); if (d.exists && d.data().src) e.src = d.data().src; else missing++; } catch (err) { missing++; }
+          delete e.srcRef;
+        }
+      }));
+      pushHistory();
+      const idx = nb.pages.findIndex(p => p.id === x.pg.id);
+      if (idx >= 0) nb.pages[idx] = Object.assign(page, { id: x.pg.id });
+      syncActive && syncActive(); save(); closeModal();
+      toast(`Page ${x.i + 1} brought back ✓${missing ? ` — ${missing} picture${missing === 1 ? '' : 's'} couldn’t be found` : ''}`);
+      openNotebook(nb.id, x.i + 1);
+    }));
+  });
+}
 function openItemMenu(btn) {
   const [kind, id] = btn.dataset.itemmenu.split(':');
   const act = ITEM_ACTIONS[kind];
