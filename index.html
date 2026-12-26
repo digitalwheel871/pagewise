@@ -7924,6 +7924,10 @@ async function nbRestore(id) {
   const base = 'data/users/' + store.uid;
   openModal(`<div class="modal-wide-mark"></div><h2>🛟 Older versions — ${escapeHtml(nb.title || 'Note')}</h2>
     <p style="margin:0 0 8px; opacity:.8;">Each line is a copy Google Drive kept. Press <b>Bring back</b> on the one you want — what is there now stays as a copy too, so nothing is lost.</p>
+    <div id="rvView" hidden style="margin:0 0 10px; border-radius:10px; background:#1b211e; padding:10px;">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;"><b id="rvViewT" style="flex:1;"></b><button class="btn-yellow" id="rvViewBack" style="padding:6px 12px;">Bring back this one</button><button class="btn-soft" id="rvViewX" style="padding:6px 12px;">✕ Close view</button></div>
+      <div id="rvViewBox" style="max-height:48vh; overflow:auto; background:#fffdf9; border-radius:8px;"></div>
+    </div>
     <div id="rvList" style="max-height:60vh; overflow:auto;"><p>Looking in Google Drive…</p></div>
     <div class="modal-actions"><button class="btn-soft" data-close>Close</button></div>`, async m => {
     m.classList.add('wide');
@@ -7946,8 +7950,27 @@ async function nbRestore(id) {
         <span style="min-width:120px;">${fmt(x.r.modifiedTime)}</span>
         <span style="min-width:80px;${n > nowCount ? ' color:#1f9d55; font-weight:700;' : ''}">${n} item${n === 1 ? '' : 's'}${n > nowCount ? ' ▲' : ''}</span>
         <span style="flex:1; opacity:.8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" dir="auto">${escapeHtml(x.page.title || '')} ${escapeHtml(words(x.page))}</span>
-        <button class="btn-yellow" data-rv="${k}" style="padding:6px 12px;">Bring back</button></div>`;
+        <button class="btn-soft" data-rvview="${k}" style="padding:6px 12px;">👁 View</button><button class="btn-yellow" data-rv="${k}" style="padding:6px 12px;">Bring back</button></div>`;
     }).join('') + `<p style="opacity:.7; font-size:13px; margin-top:8px;">Now: ${nb.pages.map((p, i) => `page ${i + 1} has ${(p.elements || []).length} items`).join(' · ')}. ▲ = more than now.</p>`;
+    // 👁 look at a copy before bringing it back
+    const view = m.querySelector('#rvView'), vbox = m.querySelector('#rvViewBox');
+    m.querySelector('#rvViewX').addEventListener('click', () => { view.hidden = true; list.style.maxHeight = '60vh'; });
+    list.querySelectorAll('[data-rvview]').forEach(b => b.addEventListener('click', async () => {
+      const k = +b.dataset.rvview, x = rows[k];
+      view.hidden = false; list.style.maxHeight = '22vh';
+      m.querySelector('#rvViewT').textContent = `Page ${x.i + 1} · ${fmt(x.r.modifiedTime)} · ${(x.page.elements || []).length} items`;
+      m.querySelector('#rvViewBack').onclick = () => list.querySelector(`[data-rv="${k}"]`).click();
+      const els = JSON.parse(JSON.stringify(x.page.elements || []));
+      await Promise.all(els.map(async e => { if (e.type === 'image' && !e.src && e.srcRef) { try { const d = await store.db.doc(base + '/' + e.srcRef).get(); if (d.exists) e.src = d.data().src; } catch (err) {} } }));
+      const H = Math.max(500, ...els.map(e => (e.y || 0) + (e.type === 'image' ? (e.width || 160) * 0.8 : e.type === 'box' ? e.height : 60)));
+      const keepSel = selectedId; selectedId = null;
+      const W = vbox.clientWidth || 700, sc = Math.min(1, W / 780);
+      vbox.innerHTML = `<div style="position:relative; width:780px; height:${H}px; transform:scale(${sc}); transform-origin:0 0; pointer-events:none; margin-bottom:${-H * (1 - sc)}px;">
+        ${x.page.title ? `<div style="font:600 18px Inter, sans-serif; padding:8px 12px; border-bottom:3px solid #4a4640;" dir="auto">${escapeHtml(x.page.title)}</div>` : ''}
+        <div class="canvas" style="position:relative; height:${H}px; background:${x.page.bgColor || '#fffdf9'};">${els.map(e => renderElement(e)).join('')}</div></div>`;
+      selectedId = keepSel;
+      vbox.scrollTop = 0;
+    }));
     list.querySelectorAll('[data-rv]').forEach(b => b.addEventListener('click', async () => {
       const x = rows[+b.dataset.rv]; b.disabled = true; b.textContent = 'Bringing back…';
       const page = JSON.parse(JSON.stringify(x.page)); let missing = 0;
