@@ -6214,9 +6214,9 @@ function frameDrag(e, fr) {
         w = Math.max(30, Math.min(1400, Math.abs(sxs * lx) >= Math.abs(sys * ly / ratio) ? byW : byH));
         hh = w * ratio;
         el.width = Math.round(w);
-      } else if (el.type === 'text' && sxs && sys) {
-        // corner → the whole text grows / shrinks (letters and box together), like Canva
-        const f = Math.max(0.3, Math.min(4, Math.max((st.w + sxs * lx) / st.w, (st.h + sys * ly) / st.h)));
+      } else if (el.type === 'text' && sxs && (sys || (activeNotebook() && activeNotebook().doc))) {
+        // corner (and, in a note, the side too) → the whole text grows / shrinks, letters and box together, so the line never breaks by itself
+        const f = Math.max(0.3, Math.min(4, sys ? Math.max((st.w + sxs * lx) / st.w, (st.h + sys * ly) / st.h) : (st.w + sxs * lx) / st.w));
         textScale = f;
         el.width = Math.round(st.w * f);
         const tdiv = document.querySelector(`[data-textedit="${el.id}"]`);
