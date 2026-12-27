@@ -1351,6 +1351,16 @@
   .fref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .fref-open { border: 0; background: #3c3489; color: #fff; border-radius: 7px; padding: 3px 9px; font-size: .8em; cursor: pointer; font-family: inherit; flex: none; }
   .line-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .lt-opts { margin-top: 10px; display: flex; flex-direction: column; gap: 7px; }
+  .lt-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 12.5px; }
+  .lt-row > span:first-child { min-width: 44px; color: #6b6a63; font-weight: 600; }
+  .lt-row button:not(.lt-c) { border: 1px solid #d8d6cb; background: #f6f4ee; border-radius: 7px; padding: 5px 8px; font: 600 12px/1 inherit; cursor: pointer; color: #2c2c2a; }
+  .lt-row button.on:not(.lt-c) { background: #3d3591; border-color: #3d3591; color: #fff; }
+  .lt-cols { display: flex; flex-wrap: wrap; gap: 5px; }
+  .lt-c { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #c9c6bb; padding: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; position: relative; }
+  .lt-c.on { box-shadow: 0 0 0 3px #3d3591; }
+  .lt-plus { background: #f0eee6; color: #6b6a63; font: 700 14px/1 Inter, sans-serif; }
+  .lt-plus input { opacity: 0; width: 0; height: 0; position: absolute; }
   .line-layer { cursor: crosshair; }
   .el-wrap.is-pline { pointer-events: none; }
   .pl-handles { position: absolute; inset: 0; z-index: 41; pointer-events: none; }
@@ -1439,6 +1449,8 @@
   .chrome-btn.chrome-dup, .chrome-btn.chrome-del { width: 24px; height: 24px; padding: 0; border-radius: 50%; font: 700 12px/24px Inter, sans-serif; text-align: center; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
   .chrome-btn.chrome-dup { background: #3d3591; }
   .el-chrome.img-chrome { top: -36px; right: -2px; flex-direction: column; align-items: flex-end; }
+  .sel-frame > .el-chrome { display: flex; position: absolute; z-index: 5; cursor: default; pointer-events: auto; }
+  #canvas:has(.sel-frame > .el-chrome) .el-wrap > .el-chrome { display: none !important; }
   .chrome-btn.img-more { width: 28px; height: 28px; padding: 0; border-radius: 50%; background: #6f5ce6; border: 2px solid #fff; font: 700 14px/24px Inter, sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
   .img-menu { position: absolute; top: 32px; right: 0; display: flex; flex-direction: column; gap: 4px; background: #fff; border: 1px solid #e3e1d8; border-radius: 10px; padding: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.2); min-width: 130px; z-index: 46; }
   .img-menu[hidden] { display: none; }
@@ -1845,7 +1857,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 27 Dec · 03:35</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 27 Dec · 21:00</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -3595,6 +3607,7 @@ document.addEventListener('pointerdown', e => {
   if (typeof settingsOpen === 'undefined' || !settingsOpen || !document.body.classList.contains('on-nb')) return;
   const t = e.target; if (!t || !t.closest) return;
   if (!document.body.classList.contains('side-set')) return;   // only the side panel (not the one under the page)
+  if ((typeof lineTool !== 'undefined' && lineTool) || (typeof drawTool !== 'undefined' && drawTool)) return;   // drawing a line / with the pen: keep it open
   if (t.closest('#editTools, #setToggle, #nbSetBtn, #modalBack, .modal-back, .pop, .img-menu, .toast, #toast, #drvGate, .fmt-bar, .sel-pop')) return;
   const b = document.getElementById('setToggle'); if (b) b.click();
 });
@@ -3986,7 +3999,7 @@ function renderInner() {
     b.textContent = '⚙ Settings ' + (settingsOpen ? '▴' : '▾');
     document.getElementById('editTools').hidden = !settingsOpen;
     if (!settingsOpen) {   // closing it folds Tools, Layers, Crop… so it opens tidy next time
-      toolsOpen = false; layersOpen = false; imgOpen = { crop: false, color: false };
+      toolsOpen = false; layersOpen = false; imgOpen = { crop: false, color: false }; Object.keys(toolSubs).forEach(k => { toolSubs[k] = false; });
       ['toolsBody', 'layersBody'].forEach(id => { const x = document.getElementById(id); if (x) x.hidden = true; });
       document.querySelectorAll('#editTools .shp-chev.open').forEach(x => x.classList.remove('open'));
     }
@@ -5221,7 +5234,7 @@ function nbImgMark(el) {
   openModal(`<div class="modal-wide-mark"></div><h2>✏️ Mark on the picture</h2>
     <div class="mk-bar">
       <button class="mk-t on" data-mkt="pen">✏️ Pen</button><button class="mk-t" data-mkt="circle">◯ Circle</button><button class="mk-t" data-mkt="line">╱ Line</button>
-      <span style="width:8px"></span>${MARK_COLORS.map(c => `<button class="mk-c${c === markColor ? ' on' : ''}" data-mkc="${c}" style="background:${c}" title="Colour"></button>`).join('')}
+      <span style="width:8px"></span>${[...MARK_COLORS, ...(MARK_COLORS.includes(markColor) ? [] : [markColor])].map(c => `<button class="mk-c${c === markColor ? ' on' : ''}" data-mkc="${c}" style="background:${c}" title="Colour"></button>`).join('')}<label class="mk-c mk-plus" title="Any colour" style="display:inline-flex; align-items:center; justify-content:center; background:#f0eee6; color:#555; font:700 14px/1 Inter, sans-serif; position:relative;">+<input type="color" id="mkPick" value="${markColor}" style="opacity:0; width:0; height:0; position:absolute;"></label>
       <span style="width:8px"></span><button class="mk-t on" data-mks="thin">Thin</button><button class="mk-t" data-mks="thick">Thick</button>
       <span style="width:8px"></span><button class="mk-t" id="mkUndo">↶ Undo</button>
     </div>
@@ -5250,6 +5263,7 @@ function nbImgMark(el) {
     m.querySelectorAll('[data-mks]').forEach(b => b.addEventListener('click', () => { size = b.dataset.mks; m.querySelectorAll('[data-mks]').forEach(q => q.classList.toggle('on', q === b)); }));
     m.querySelectorAll('[data-mkc]').forEach(b => b.addEventListener('click', () => { markColor = b.dataset.mkc; m.querySelectorAll('[data-mkc]').forEach(q => q.classList.toggle('on', q === b)); }));
     m.querySelector('#mkUndo').addEventListener('click', () => { strokes.pop(); paint(); });
+    m.querySelector('#mkPick').addEventListener('input', e => { markColor = e.target.value; m.querySelectorAll('[data-mkc]').forEach(q => q.classList.remove('on')); m.querySelector('.mk-plus').style.background = markColor; });
     const rs = m.querySelector('#mkReset'); if (rs) rs.addEventListener('click', () => { pushHistory(); el.src = el.srcOrig; delete el.srcOrig; closeModal(); render(); scheduleSave(); toast('Marks removed'); });
     m.querySelector('#mkSave').addEventListener('click', () => {
       if (!strokes.length) { closeModal(); return; }
@@ -5280,7 +5294,7 @@ window.addEventListener('pointerdown', e => {
   e.stopImmediatePropagation(); e.preventDefault();
   if (mb) {
     const menu = mb.parentElement.querySelector('.img-menu'); menu.hidden = !menu.hidden; menu.classList.remove('open-up');
-    mb.closest('.el-wrap').classList.toggle('menu-up', !menu.hidden);
+    const w0 = mb.closest('.el-wrap'); if (w0) w0.classList.toggle('menu-up', !menu.hidden);
     if (!menu.hidden && menu.getBoundingClientRect().bottom > window.innerHeight - 110) menu.classList.add('open-up');   // no room below → open upwards
     return;
   }
@@ -5987,15 +6001,36 @@ function ensureLineLayer() {
     if (lineTool === 'straight' && Math.abs(y - sy) < 6) y = sy;
     const p = getPage(); if (!p) return;
     const el = newElement('pline'); el.kind = lineTool;
+    el.thickness = lineDef.w || el.thickness; if (lineDef.d && lineDef.d !== 'solid') el.dash = lineDef.d; if (lineDef.f) el.opacity = 0.45; if (lineDef.c) el.color = lineDef.c;
     plSet(el, plDefaults(el, { x1: sx, y1: sy, x2: x, y2: y }));
     pushHistory(); p.elements.push(el); selectedId = el.id;
     lineTool = null; ensureLineLayer();
     render(); scheduleSave();
   });
 }
+let lineDef = (() => { try { return JSON.parse(localStorage.getItem('pw-linedef') || 'null') || { w: 3, d: 'solid', f: false, c: '' }; } catch (e) { return { w: 3, d: 'solid', f: false, c: '' }; } })();
+function lineOptsHtml() {
+  const on = (a, b) => a === b ? ' on' : '';
+  const cols = [...new Set([...palette(), ...(lineDef.c && !palette().includes(lineDef.c) ? [lineDef.c] : [])])];
+  return `<div class="lt-opts">
+    <div class="lt-row"><span>Size</span><button data-ltw="2" class="${on(lineDef.w, 2)}">Thin</button><button data-ltw="3" class="${on(lineDef.w, 3)}">Normal</button><button data-ltw="7" class="${on(lineDef.w, 7)}">Thick</button></div>
+    <div class="lt-row"><span>Style</span><button data-ltd="solid" class="${on(lineDef.d, 'solid')}">━ Solid</button><button data-ltd="dash" class="${on(lineDef.d, 'dash')}">╍ Dashed</button><button data-ltd="dot" class="${on(lineDef.d, 'dot')}">┈ Dotted</button><button data-ltf="1" class="${lineDef.f ? ' on' : ''}">Light</button></div>
+    <div class="lt-row"><span>Colour</span><span class="lt-cols">${cols.map(c => `<button class="lt-c${on(lineDef.c || palette()[0], c)}" data-ltc="${c}" style="background:${c};" title="${c}"></button>`).join('')}<label class="lt-c lt-plus" title="Any colour">+<input type="color" data-ltpick value="${lineDef.c || '#e5484d'}"></label></span></div>
+  </div>`;
+}
+function saveLineDef() { try { localStorage.setItem('pw-linedef', JSON.stringify(lineDef)); } catch (e) {} document.querySelectorAll('.lt-opts').forEach(x => { x.outerHTML = lineOptsHtml(); }); }
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-ltw], [data-ltd], [data-ltf], [data-ltc]'); if (!b) return;
+  if (b.dataset.ltw) lineDef.w = +b.dataset.ltw;
+  if (b.dataset.ltd) lineDef.d = b.dataset.ltd;
+  if (b.dataset.ltf) lineDef.f = !lineDef.f;
+  if (b.dataset.ltc) lineDef.c = b.dataset.ltc;
+  saveLineDef();
+});
+document.addEventListener('change', e => { if (e.target.matches && e.target.matches('[data-ltpick]')) { lineDef.c = e.target.value; if (!customColors.includes(e.target.value)) { customColors.push(e.target.value); save(); } saveLineDef(); } });
 function lineToolsHtml() {
   const ico = { straight: '<path d="M5 19 L19 5"/><circle cx="5" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="currentColor"/>', curve: '<path d="M5 18 C5 9, 19 15, 19 6"/><circle cx="5" cy="18" r="2" fill="currentColor"/><circle cx="19" cy="6" r="2" fill="currentColor"/>', elbow: '<path d="M5 19 V9 H19"/><circle cx="5" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="9" r="2" fill="currentColor"/>' };
-  return `<div class="layer-hint" style="margin-bottom:6px;">Pick one, then drag on the page from where it starts to where it ends</div><div class="line-tools">${[['straight', 'Straight'], ['curve', 'Curved'], ['elbow', 'Elbow']].map(([k, n]) => `<button class="draw-btn ${lineTool === k ? 'on' : ''}" data-linetool="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico[k]}</svg><span>${n}</span></button>`).join('')}</div>`;
+  return `<div class="layer-hint" style="margin-bottom:6px;">Pick one, then drag on the page from where it starts to where it ends</div><div class="line-tools">${[['straight', 'Straight'], ['curve', 'Curved'], ['elbow', 'Elbow']].map(([k, n]) => `<button class="draw-btn ${lineTool === k ? 'on' : ''}" data-linetool="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico[k]}</svg><span>${n}</span></button>`).join('')}</div>${lineOptsHtml()}`;
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && lineTool) { lineTool = null; setLineTool(null); } });
 
@@ -6124,6 +6159,10 @@ function updateFrame() {
   if (!fr || fr.dataset.for !== el.id) {
     if (old) old.remove();
     fr = document.createElement('div'); fr.className = 'sel-frame' + (el.type === 'text' ? ' text-frame' : ''); fr.dataset.for = el.id;
+    setTimeout(() => {   // the ▾ menu rides on the frame, so nothing on the page can cover it
+      const ch = document.querySelector(`[data-el="${el.id}"] > .el-chrome`);
+      if (ch && fr.isConnected && !fr.querySelector('.el-chrome')) { const c2 = ch.cloneNode(true); c2.dataset.el = el.id; fr.appendChild(c2); }
+    }, 0);
     const keepRatio = el.type === 'image';
     // text: the words stay clickable inside; grab the frame's edge to move, the side knobs to make it wider / narrower
     if (isConn(el)) fr.classList.add('text-frame', 'conn-frame', 'grab');   // drag anywhere inside the frame to move it
