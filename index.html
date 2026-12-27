@@ -115,13 +115,13 @@
   .menu-btn:hover { color: var(--text); background: var(--bg-2); border-color: var(--line-soft); }
   .drawer-back {
     position: fixed; inset: 0; background: rgba(10,16,12,0.5);
-    opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 40;
+    opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 900;
   }
   .drawer-back.open { opacity: 1; pointer-events: auto; }
   .drawer {
     position: fixed; top: 0; left: 0; bottom: 0; width: min(300px, 86vw);
     background: var(--bg-2); border-right: 1px solid var(--line);
-    transform: translateX(-102%); transition: transform .22s ease; z-index: 41;
+    transform: translateX(-102%); transition: transform .22s ease; z-index: 901;
     display: flex; flex-direction: column; padding: 18px 14px;
     box-shadow: 12px 0 40px rgba(0,0,0,0.3);
   }
@@ -774,7 +774,7 @@
   /* ---------- Modal & toast ---------- */
   .modal-back {
     display: none; position: fixed; inset: 0; background: rgba(10,16,12,0.6);
-    align-items: center; justify-content: center; z-index: 50; padding: 20px;
+    align-items: center; justify-content: center; z-index: 950; padding: 20px;
   }
   .modal-back.open { display: flex; }
   .modal {
@@ -1843,8 +1843,8 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 27 Dec · 03:25</div>
   <div id="sectionList"></div>
-  <div id="pwVer" style="margin:14px 18px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.55;">Version: 27 Dec · 03:20</div>
 </aside>
 
 <!-- Customize panel (background) -->
