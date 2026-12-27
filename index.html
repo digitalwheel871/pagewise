@@ -1052,6 +1052,8 @@
   .pg-sep small { opacity: .7; font-weight: 600; }
   .pg-sep.pg-end { margin: 12px 0 14px; }
   .pg-sep.pg-end > span { background: #2f3a33; color: #cfc8ff; border: 1px solid rgba(207,200,255,.35); }
+  body.is-note .el-wrap:has(> .text-el) { width: max-content !important; min-width: 40px; }
+  body.is-note .text-el { white-space: pre; }
   .pdf-cut { position: absolute; left: 0; right: 0; height: 0; border-top: 2px dashed #e5484d; pointer-events: none; z-index: 30; }
   .pdf-cut span { position: absolute; right: 8px; top: -11px; background: #e5484d; color: #fff; font: 700 11px/1 Inter, sans-serif; padding: 4px 8px; border-radius: 999px; }
   .pg-len { border: 1px solid rgba(207,200,255,.45); background: transparent; color: #e8e3ff; font: 700 12px/1 Inter, sans-serif; padding: 5px 9px; border-radius: 999px; cursor: pointer; margin-right: 6px; }
@@ -1843,7 +1845,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 27 Dec · 03:25</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 27 Dec · 03:35</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -3638,6 +3640,16 @@ function fitCanvas() {
   const want = Math.ceil(bottom);
   if (parseInt(c.style.minHeight, 10) !== want) c.style.minHeight = want + 'px';
   drawPdfCuts(c);
+  if (document.body.classList.contains('is-note') && !document.querySelector('.sel-frame.resizing')) {
+    const pg2 = typeof getPage === 'function' ? getPage() : null;
+    if (pg2) c.querySelectorAll('.el-wrap').forEach(w => {
+      const e = pg2.elements.find(x => x.id === w.dataset.el); if (!e || e.type !== 'text') return;
+      const real = Math.round(w.offsetWidth); if (!real || Math.abs(real - (e.width || 0)) < 2) return;
+      if (e.align === 'right') e.x = Math.round((e.x || 0) + (e.width || real) - real);
+      else if (e.align === 'center') e.x = Math.round((e.x || 0) + ((e.width || real) - real) / 2);
+      e.width = real; w.style.left = e.x + 'px';
+    });
+  }
 }
 // Notes: a line where each PDF page will end (the PDF is cut exactly there)
 const PDF_RATIO = (841.89 - 40) / (595.28 - 40);   // A4, with the 20pt margins
@@ -3795,6 +3807,7 @@ function renderInner() {
     });
   }
   const isDoc = !!nb.doc;
+  document.body.classList.toggle('is-note', isDoc);
   if (isDoc) {   // a note: no index — just its pages
     if (!pages.length) pages.push(newPage());
     if (current < 1) current = 1;
