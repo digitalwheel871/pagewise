@@ -3817,7 +3817,7 @@ function renderInner() {
   if (isDoc) { prevBtn.disabled = current <= 1; document.getElementById('indexBtn').style.display = 'none'; }
   { const bl = document.getElementById('nbBackLink'); bl.href = isDoc ? '#bknotes' : '#notebook'; bl.innerHTML = isDoc ? '&larr; All notes' : '&larr; All notebooks'; }
   document.getElementById('docSaveBtn').hidden = !isDoc;
-  document.getElementById('docVerBtn').hidden = !isDoc;
+  document.getElementById('docVerBtn').hidden = true;   // (kept in the note's ⋮ menu only)
   { const ds = document.getElementById('nbDirSeg'); ds.hidden = !isDoc; ds.querySelectorAll('[data-nbdir]').forEach(b => b.classList.toggle('on', (nb.dir || 'ltr') === b.dataset.nbdir)); }
   document.getElementById('downloadPdfBtn').style.display = isDoc ? 'none' : '';
   document.getElementById('deleteNbBtn').textContent = isDoc ? 'Delete note' : 'Delete notebook';
