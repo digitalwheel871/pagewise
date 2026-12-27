@@ -2462,10 +2462,10 @@ async function remoteSave() {
   }
 }
 
-let saveBusy = 0;
+let saveBusy = 0, lastLocalOk = true;
 function save() {
   clearTimeout(saveTimer); saveTimer = null;
-  const okLocal = saveLocal();
+  const okLocal = saveLocal(); lastLocalOk = okLocal;
   if (okLocal && store.ready) { try { localStorage.setItem('pw-unsynced', String(Date.now())); } catch (e) {} }   // cleared once Drive has it
   if (!store.ready) {
     localDirty = true;
@@ -2481,7 +2481,9 @@ function save() {
 const flushSave = () => { if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.dispatchEvent(new Event('input', { bubbles: true })); if (saveTimer) save(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 window.addEventListener('pagehide', flushSave);
-window.addEventListener('beforeunload', e => { const pending = saveBusy > 0 || !!saveTimer; flushSave(); if (pending) { e.preventDefault(); e.returnValue = ''; } });   // asks only when something is still on its way to Drive
+// your work is kept on this device first and wins when the page opens again, so no "leave site?" question —
+// it asks only if this device itself could not keep it (storage full)
+window.addEventListener('beforeunload', e => { const pending = saveBusy > 0 || !!saveTimer; flushSave(); if (pending && !lastLocalOk) { e.preventDefault(); e.returnValue = ''; } });   // asks only when something is still on its way to Drive
 
 function scheduleSave() {
   clearTimeout(saveTimer);
