@@ -1872,7 +1872,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 11:20 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 11:25 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -3824,6 +3824,28 @@ function drawPdfCuts(c) {
     d.innerHTML = `<span>End of PDF page ${k}</span>`; c.appendChild(d);
   }
 }
+// the words of a writing box, line by line — an empty line counts once (innerText counts Chrome's <div><br></div> twice, so empty lines kept multiplying)
+function editableText(div) {
+  let out = '', auto = false;
+  const walk = n => { for (const c of n.childNodes) {
+    if (c.nodeType === 3) { if (c.nodeValue) { out += c.nodeValue; auto = false; } }
+    else if (c.nodeName === 'BR') { out += '\n'; auto = false; }
+    else if (c.nodeType === 1) { const block = /^(DIV|P|LI|H[1-6])$/.test(c.nodeName); if (block && out && !out.endsWith('\n')) { out += '\n'; auto = false; } walk(c); if (block && !out.endsWith('\n')) { out += '\n'; auto = true; } }
+  } };
+  walk(div);
+  if (auto) out = out.slice(0, -1);
+  // Chrome keeps a spare <br> after a last empty line
+  if (/\n\n$/.test(out) && div.lastChild && div.lastChild.nodeName === 'BR') out = out.slice(0, -1);
+  return out;
+}
+// writing or deleting inside a board → the board follows what YOU type (more lines = taller, deleted lines = shorter)
+document.addEventListener('input', e => {
+  const t = e.target.closest && e.target.closest('[data-textedit]'); if (!t) return;
+  const pg = typeof getPage === 'function' ? getPage() : null; const el = pg && pg.elements.find(x => x.id === t.dataset.textedit);
+  if (!el || !el.board) return;
+  t.style.height = 'auto'; const h = t.offsetHeight; el.bh = h; t.style.height = h + 'px';
+  if (typeof updateFrame === 'function') updateFrame();
+}, true);
 document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#canvas')) fitCanvas(); });
 // Pasting into the notebook keeps only the words — not the other site's font size, colours or widths
 // Selected words with ALL their look (bold, colour, size, title…) — also the look that comes
@@ -7055,7 +7077,7 @@ function attachOneElement(wrap, p) {
       const el = p.elements.find(x => x.id === div.dataset.textedit);
       if (!div.textContent.trim() && div.innerHTML !== '') div.innerHTML = '';   // back to empty → hint shows again
       if (el) {
-        el.text = div.innerText;
+        el.text = editableText(div);
         if (div.querySelector('span[style], b, strong, i, em, u, mark, div[style], p[style], ul, ol')) el.html = cleanRich(div.innerHTML); else delete el.html;
         if (selectedId === el.id) updateFrame();
         scheduleSave();
