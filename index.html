@@ -1857,7 +1857,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 19:45</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 19:55</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -2211,7 +2211,17 @@ const DRV = (() => {
     idx[p] = { id: f.id, m: f.modifiedTime };
     const r = await api('GET', `files/${f.id}?alt=media`); return r.ok ? r.json() : null;
   }
-  return { start, getToken, folders: () => folders, assets, db, BASE, revisions, revision, fromBin };
+  // every saved page file in Drive (in the Bin too) — to find pages no notebook points to any more
+  async function allPages() {
+    await start();
+    const fs = await listAll(`${q(folders.data)} in parents`, 'id,modifiedTime,trashed,appProperties');
+    return fs.filter(f => f.appProperties && /^page-/.test(f.appProperties.p || '')).map(f => ({ id: f.id, p: f.appProperties.p, m: f.modifiedTime, trashed: !!f.trashed }));
+  }
+  async function readFile(fileId) { const r = await api('GET', `files/${fileId}?alt=media`); return r.ok ? r.json() : null; }
+  async function fileRevisions(fileId) { const r = await api('GET', `files/${fileId}/revisions?pageSize=200&fields=revisions(id,modifiedTime,size)`); const j = await r.json(); return (j.revisions || []).slice().reverse(); }
+  async function fileRevision(fileId, revId) { const r = await api('GET', `files/${fileId}/revisions/${revId}?alt=media`); return r.ok ? r.json() : null; }
+  async function untrash(fileId, p) { await api('PATCH', `files/${fileId}?fields=id`, JSON.stringify({ trashed: false }), { 'Content-Type': 'application/json' }); if (p) idx[p] = { id: fileId, m: new Date().toISOString() }; }
+  return { start, getToken, folders: () => folders, assets, db, BASE, revisions, revision, fromBin, allPages, readFile, fileRevisions, fileRevision, untrash };
 })();
 </script>
 <script>
@@ -8008,7 +8018,7 @@ async function nbRestore(id) {
     const words = pg => { for (const e of (pg.elements || [])) { const t = (e.text || '').replace(/Write here\.\.\./, '').trim(); if (t) return t.slice(0, 60); } return ''; };
     // pages this note had before that are gone now (looked up in Drive's earlier copies of the notebook list, taken out of the Bin)
     try {
-      const pr = (await DRV.revisions(base + '/profile')).slice(0, 80);
+      const pr = (await DRV.revisions(base + '/profile')).slice(0, 200);
       const seen = new Map();   // every page this note ever had → the page that came before it, and when
       const lists = [];
       await Promise.all(pr.map(async r => { try { const d = await DRV.revision(base + '/profile', r.id); const n = d && (d.notebooks || []).find(x => x.id === nb.id); if (n && n.pageIds) lists.push({ ids: n.pageIds, t: r.modifiedTime }); } catch (e) {} }));
@@ -8018,6 +8028,21 @@ async function nbRestore(id) {
         if (now.has(id)) continue;
         try { const d = await DRV.fromBin(base + '/page-' + id); if (d && d.page && (d.page.elements || []).length) rows.push({ i: info.k, prev: info.prev, lost: true, pg: { id, elements: [] }, r: { id: 'lost', modifiedTime: info.t }, page: Object.assign(d.page, { id }) }); } catch (e) {}
       }
+    } catch (e) {}
+    // pages saved in Drive that no notebook uses now (e.g. replaced by an old copy) — their fullest copy
+    try {
+      const inUse = new Set(notebooks.flatMap(n => n.pages.map(p => 'page-' + p.id)));
+      const listed = new Set(rows.filter(r => r.lost).map(r => 'page-' + r.pg.id));
+      const orphans = (await DRV.allPages()).filter(f => !inUse.has(f.p) && !listed.has(f.p)).sort((a, b) => (b.m > a.m ? 1 : -1)).slice(0, 60);
+      await Promise.all(orphans.map(async f => {
+        try {
+          let bestPage = null, bestT = f.m;
+          const head = await DRV.readFile(f.id); if (head && head.page) bestPage = head.page;
+          const revs = (await DRV.fileRevisions(f.id)).slice(0, 25);
+          for (const r of revs) { const d = await DRV.fileRevision(f.id, r.id); if (d && d.page && (d.page.elements || []).length > ((bestPage && bestPage.elements) || []).length) { bestPage = d.page; bestT = r.modifiedTime; } }
+          if (bestPage && (bestPage.elements || []).length) { const id = f.p.slice(5); rows.push({ i: nb.pages.length, lost: true, orphan: f, pg: { id, elements: [] }, r: { id: 'lost', modifiedTime: bestT }, page: Object.assign(bestPage, { id }) }); }
+        } catch (e) {}
+      }));
     } catch (e) {}
     try {
       for (let i = 0; i < nb.pages.length; i++) {
@@ -8032,6 +8057,7 @@ async function nbRestore(id) {
     list.innerHTML = rows.map((x, k) => {
       const nowCount = (x.pg.elements || []).length, n = (x.page.elements || []).length;
       return `<div style="display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid rgba(128,128,128,.25);">
+        <span style="min-width:34px; font-weight:800; color:#e3b341;">${k + 1}.</span>
         <span style="min-width:62px; font-weight:700;${x.lost ? ' color:#e5484d;' : ''}">${x.lost ? '⚠ Lost page' : 'Page ' + (x.i + 1)}</span>
         <span style="min-width:120px;">${fmt(x.r.modifiedTime)}</span>
         <span style="min-width:80px;${n > nowCount ? ' color:#1f9d55; font-weight:700;' : ''}">${n} item${n === 1 ? '' : 's'}${n > nowCount ? ' ▲' : ''}</span>
@@ -8059,6 +8085,7 @@ async function nbRestore(id) {
     }));
     list.querySelectorAll('[data-rv]').forEach(b => b.addEventListener('click', async () => {
       const x = rows[+b.dataset.rv]; b.disabled = true; b.textContent = 'Bringing back…';
+      if (x.orphan) { try { await DRV.untrash(x.orphan.id, x.orphan.p); } catch (e) {} }
       const page = JSON.parse(JSON.stringify(x.page)); let missing = 0;
       await Promise.all((page.elements || []).map(async e => {
         if (e.type === 'image' && !e.src && e.srcRef) {
