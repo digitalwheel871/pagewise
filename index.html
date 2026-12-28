@@ -754,6 +754,9 @@
   #drvGate.open { display:flex; }
   #drvPill { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:9998; background:#3d3591; color:#fff; font:600 14px/1 Inter, sans-serif; padding:12px 18px; border-radius:999px; box-shadow:0 6px 20px rgba(0,0,0,.35); display:none; }
   #drvPill.open { display:block; }
+  #unsavedBar { position:fixed; left:50%; top:12px; transform:translateX(-50%); z-index:9997; background:#e5484d; color:#fff; font:700 15px/1.2 Inter, sans-serif; padding:12px 18px; border-radius:12px; box-shadow:0 6px 20px rgba(0,0,0,.35); cursor:pointer; display:none; }
+  #unsavedBar.open { display:block; animation: pwPulse 1.6s ease-in-out infinite; }
+  @keyframes pwPulse { 50% { transform:translateX(-50%) scale(1.04); } }
   .drv-card { background:#26332e; border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:30px 28px; width:min(420px,92vw); text-align:center; color:#e8efe9; box-shadow:0 20px 60px rgba(0,0,0,.45); }
   .drv-card h2 { margin:8px 0 8px; font-size:21px; } .drv-card p { opacity:.8; font-size:14px; line-height:1.55; margin:0 0 18px; }
   .drv-ico { font-size:38px; }
@@ -1858,7 +1861,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:10 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:15 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -2381,12 +2384,26 @@ let saveTimer = null;
 let saveChain = Promise.resolve();
 let syncMode = 'loading';
 
+function clock12(d) { const h = d.getHours(); return `${(h % 12) || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'ص' : 'م'}`; }
+// a loud warning when your latest work has not reached Google Drive for a while
+let unsyncedSince = 0;
+setInterval(() => {
+  let bar = document.getElementById('unsavedBar');
+  const late = DRIVE_MODE && unsyncedSince && Date.now() - unsyncedSince > 30000;
+  if (late && !bar) {
+    bar = document.createElement('div'); bar.id = 'unsavedBar';
+    bar.innerHTML = '⚠ Your latest work is <b>not on Google Drive yet</b> — tap here to save it';
+    bar.addEventListener('click', () => save());
+    document.body.appendChild(bar);
+  }
+  if (bar) bar.classList.toggle('open', !!late);
+}, 3000);
 function setSync(mode, detail) {
   syncMode = mode;
   const map = {
     loading: ['Connecting…', ''],
     saving: ['Saving…', ''],
-    cloud: [DRIVE_MODE ? 'Saved to Google Drive ✓' : 'Saved to your account ✓', 'ok'],
+    cloud: [DRIVE_MODE ? 'Saved to Google Drive ✓ ' + clock12(new Date()) : 'Saved to your account ✓', 'ok'],
     local: ['Saved on this device', 'warn'],
     error: [detail || "Couldn't save — try again", 'bad'],
   };
@@ -2479,7 +2496,7 @@ async function remoteSave() {
       }
     }
     setSync('cloud');
-    if (!saveTimer && saveBusy <= 1) { try { localStorage.removeItem('pw-unsynced'); } catch (e) {} }
+    if (!saveTimer && saveBusy <= 1) { unsyncedSince = 0; try { localStorage.removeItem('pw-unsynced'); } catch (e) {} }
     return true;
   } catch (e) {
     console.error('save failed', e);
@@ -2502,6 +2519,7 @@ function save() {
     return Promise.resolve(okLocal);
   }
   setSync('saving');
+  if (!unsyncedSince) unsyncedSince = Date.now();
   saveBusy++;
   saveChain = saveChain.then(remoteSave).then(r => { saveBusy--; return r; }, e => { saveBusy--; throw e; });
   return saveChain;
@@ -7080,9 +7098,13 @@ document.addEventListener('keydown', (e) => {
 document.getElementById('saveProjectBtn').addEventListener('click', async () => {
   const btn = document.getElementById('saveProjectBtn');
   const original = 'Save project';
-  const ok = await save();
-  btn.textContent = ok ? 'Saved ✓' : 'Not saved';
-  setTimeout(() => { btn.textContent = original; }, 1500);
+  btn.textContent = 'Saving to Drive…';
+  let answered = false;
+  const slow = setTimeout(() => { if (!answered) { btn.textContent = 'Not on Drive yet'; toast('⚠ Not saved to Google Drive yet — tap anywhere on the page, then press Save again'); } }, 10000);
+  const ok = await save(); answered = true; clearTimeout(slow);
+  btn.textContent = ok ? 'Saved to Drive ✓' : 'Not saved';
+  if (ok) toast('✓ Saved to Google Drive — ' + clock12(new Date())); else toast('⚠ Not saved — check your internet and press Save again');
+  setTimeout(() => { btn.textContent = original; }, 2500);
 });
 
 // =====================================================================
