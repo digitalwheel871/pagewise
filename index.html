@@ -1477,7 +1477,7 @@
   .mk-bar button.mk-t.on { background: #3d3591; border-color: #3d3591; color: #fff; }
   .mk-bar .mk-c { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #bbb; cursor: pointer; padding: 0; }
   .mk-bar .mk-c.on { box-shadow: 0 0 0 3px #3d3591; }
-  .mk-stage { background: #111; border-radius: 10px; padding: 10px; display: flex; justify-content: center; max-height: 64vh; overflow: auto; }
+  .mk-stage { position: relative; background: #111; border-radius: 10px; padding: 10px; display: flex; justify-content: center; max-height: 64vh; overflow: auto; }
   .mk-stage canvas { max-width: 100%; height: auto; touch-action: none; cursor: crosshair; display: block; }
   .chrome-btn.chrome-del { background: #e5484d; }
   .chrome-btn { font-size: 10px; background: #2c2c2a; color: #fff; border: none; border-radius: 4px; padding: 2px 6px; cursor: pointer; }
@@ -1872,7 +1872,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 7:10 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 9:30 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -2731,6 +2731,7 @@ async function connectAccount() {
         setTimeout(() => { toast('Your latest work on this device was kept and saved to Drive ✓'); scheduleSave(); }, 1500);
       }
       notebooks = data.notebooks; siteName = data.name; customColors = data.customColors;
+      setTimeout(restorePlace, 0); setTimeout(restorePlace, 800);
       homeBg = data.homeBg; bgRecent = data.bgRecent; bgImages = data.bgImages;
       shortcuts = data.shortcuts;
       googleBar = data.googleBar;
@@ -2798,6 +2799,15 @@ function loadLocal() {
 // =====================================================================
 function activeNotebook() { return notebooks.find(n => n.id === activeNbId) || null; }
 // Keeps `pages` pointing at the open notebook (after undo, loading, deleting…).
+function savedPlace(id) { try { const p = JSON.parse(localStorage.getItem('pw-place') || 'null'); return p && p.id === id ? (+p.current || 0) : 0; } catch (e) { return 0; } }
+// after a refresh the notes arrive from Drive a moment later — then open the same note and page again
+function restorePlace() {
+  const h = location.hash.slice(1); if (!h.startsWith('nb-')) return;
+  const id = h.slice(3), nb = notebooks.find(n => n.id === id); if (!nb) return;
+  if (activeNbId === id && pages && pages.length) return;
+  activeNbId = id; current = Math.min(savedPlace(id), nb.pages.length); selectedId = null;
+  syncActive(); document.getElementById('notebookMode').style.display = ''; render();
+}
 function syncActive() {
   const nb = activeNotebook();
   if (!nb) activeNbId = null;
@@ -3394,7 +3404,7 @@ function route() {
     if (h === 'notebook') { activeNbId = null; }
     else if (h.startsWith('nb-')) {
       const id = h.slice(3);
-      if (activeNbId !== id) { activeNbId = id; current = 0; selectedId = null; }
+      if (activeNbId !== id) { activeNbId = id; current = savedPlace(id); selectedId = null; }
     }
     syncActive();
     document.getElementById('notebookMode').style.display = nb ? '' : 'none';
@@ -3922,6 +3932,7 @@ function placeUndo() {
 }
 function render() {
   parkUndo();
+  try { if (activeNbId && location.hash === '#nb-' + activeNbId) localStorage.setItem('pw-place', JSON.stringify({ id: activeNbId, current })); } catch (e) {}
   // the notebook is on screen → no other section's panel may show under it (e.g. Audio)
   { const hh = location.hash.slice(1); if (hh === 'notebook' || hh.startsWith('nb-')) ['audioMode', 'filesMode', 'photosMode', 'img2pdfMode', 'stickerMode', 'booksMode'].forEach(id => { const x = document.getElementById(id); if (x) x.style.display = 'none'; }); }
   try { if (typeof thumbCache !== 'undefined' && pages) { if (pages[current - 1]) delete thumbCache[pages[current - 1].id]; if (render._last && render._last !== (pages[current - 1] || {}).id) delete thumbCache[render._last]; render._last = (pages[current - 1] || {}).id; } } catch (e) {}
@@ -3975,7 +3986,7 @@ function renderInner() {
   const bmT = document.getElementById('bmToggle');
   bmT.style.display = current > 0 && !isDoc ? '' : 'none';
   if (isDoc) { prevBtn.disabled = current <= 1; document.getElementById('indexBtn').style.display = 'none'; }
-  { const bl = document.getElementById('nbBackLink'); bl.href = isDoc ? '#bknotes' : '#notebook'; bl.innerHTML = isDoc ? '&larr; All notes' : '&larr; All notebooks'; }
+  { const bl = document.getElementById('nbBackLink'); bl.href = isDoc ? '#bknotes' : '#notebook'; bl.innerHTML = isDoc ? '&larr; All summaries' : '&larr; All notebooks'; }
   document.getElementById('docSaveBtn').hidden = !isDoc;
   document.getElementById('docVerBtn').hidden = true;   // (kept in the note's ⋮ menu only)
   document.getElementById('copiesBtn').hidden = !isDoc;
@@ -4070,6 +4081,7 @@ function renderInner() {
       <button class="tool-btn" data-add="text">+ Text</button>
       <button class="tool-btn" data-add="line">+ Line</button>
       <button class="tool-btn" data-add="arrow">+ Arrow</button>
+      <button class="tool-btn" data-linetool="corner" title="Drag on the page: it points the way you drag">+ L Arrow</button>
       <button class="tool-btn" data-add="box">+ Box</button>
       <button class="tool-btn" data-add="table">+ Table</button>
       <button class="tool-btn" data-add="image">+ Image</button>
@@ -4920,7 +4932,7 @@ function renderSettingsPanelInner(p) {
   } else if (el.type === 'pline') {
     const seg = (attr, list, cur) => `<span class="scope-seg">${list.map(([k, l]) => `<button data-${attr}="${k}" class="${cur === k ? 'on' : ''}">${l}</button>`).join('')}</span>`;
     controls = `
-      <div class="ctrl-row"><span>Line type</span>${seg('plkind', [['straight', 'Straight'], ['curve', 'Curved'], ['elbow', 'Elbow']], el.kind)}</div>
+      <div class="ctrl-row"><span>Line type</span>${seg('plkind', [['straight', 'Straight'], ['curve', 'Curved'], ['elbow', 'Elbow'], ['corner', 'L']], el.kind)}</div>
       <div class="ctrl-row"><span>Style</span>${seg('pldash', [['solid', '━ Solid'], ['dash', '╍ Dashed'], ['dot', '┈ Dotted']], el.dash || 'solid')}</div>
       <div class="ctrl-row"><span>Start</span>${seg('plstart', [['none', 'None'], ['arrow', '◀ Arrow'], ['dot', '● Dot']], el.startEnd || 'none')}</div>
       <div class="ctrl-row"><span>End</span>${seg('plend', [['none', 'None'], ['arrow', 'Arrow ▶'], ['dot', 'Dot ●']], el.endEnd || 'none')}</div>
@@ -5369,7 +5381,7 @@ function nbImgMark(el) {
   let tool = 'pen', size = 'thin', strokes = [], cur = null, im = null;
   openModal(`<div class="modal-wide-mark"></div><h2>✏️ Mark on the picture</h2>
     <div class="mk-bar">
-      <button class="mk-t on" data-mkt="pen">✏️ Pen</button><button class="mk-t" data-mkt="circle">◯ Circle</button><button class="mk-t" data-mkt="line">╱ Line</button>
+      <button class="mk-t on" data-mkt="pen">✏️ Pen</button><button class="mk-t" data-mkt="circle">◯ Circle</button><button class="mk-t" data-mkt="line">╱ Line</button><button class="mk-t" data-mkt="text">T Text</button>
       <span style="width:8px"></span>${[...MARK_COLORS, ...(MARK_COLORS.includes(markColor) ? [] : [markColor])].map(c => `<button class="mk-c${c === markColor ? ' on' : ''}" data-mkc="${c}" style="background:${c}" title="Colour"></button>`).join('')}<label class="mk-c mk-plus" title="Any colour" style="display:inline-flex; align-items:center; justify-content:center; background:#f0eee6; color:#555; font:700 14px/1 Inter, sans-serif; position:relative;">+<input type="color" id="mkPick" value="${markColor}" style="opacity:0; width:0; height:0; position:absolute;"></label>
       <span style="width:8px"></span><button class="mk-t on" data-mks="thin">Thin</button><button class="mk-t" data-mks="thick">Thick</button>
       <span style="width:8px"></span><button class="mk-t" id="mkUndo">↶ Undo</button>
@@ -5381,7 +5393,9 @@ function nbImgMark(el) {
     try { im = await bkImgEl(el.src); } catch (e) { toastErr('Mark', e); return; }
     cv.width = im.naturalWidth; cv.height = im.naturalHeight;
     const lw = () => Math.max(2, cv.width * (size === 'thin' ? 0.005 : 0.011));
+    const fs = () => Math.max(14, cv.width * (size === 'thin' ? 0.04 : 0.06));
     const drawOne = s => {
+      if (s.t === 'text') { x.save(); x.fillStyle = s.c; x.font = `700 ${s.s}px Cairo, Inter, Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.direction = /[\u0600-\u06FF]/.test(s.txt) ? 'rtl' : 'ltr'; x.fillText(s.txt, s.p[0][0], s.p[0][1]); x.restore(); return; }
       x.strokeStyle = s.c; x.lineWidth = s.w; x.lineCap = 'round'; x.lineJoin = 'round'; x.beginPath();
       if (s.t === 'pen') { s.p.forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); if (s.p.length === 1) x.lineTo(s.p[0][0] + .1, s.p[0][1]); }
       else if (s.t === 'line') { x.moveTo(s.p[0][0], s.p[0][1]); x.lineTo(s.p[1][0], s.p[1][1]); }
@@ -5391,7 +5405,22 @@ function nbImgMark(el) {
     const paint = () => { x.clearRect(0, 0, cv.width, cv.height); x.drawImage(im, 0, 0); strokes.forEach(drawOne); if (cur) drawOne(cur); };
     paint();
     const pt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
-    cv.addEventListener('pointerdown', e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); const p0 = pt(e); cur = { t: tool, c: markColor, w: lw(), p: tool === 'pen' ? [p0] : [p0, p0] }; paint(); });
+    // T Text: click where you want it, type, press Enter (or click elsewhere)
+    let typing = null;
+    const commitText = () => { if (!typing) return; const t = typing; typing = null; const v = t.inp.value.trim(); t.inp.remove(); if (v) { strokes.push({ t: 'text', c: t.c, s: t.s, p: [t.p], txt: v }); paint(); } };
+    const startText = (e, p0) => {
+      commitText();
+      const stage = m.querySelector('.mk-stage'), r = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect(), k = r.width / cv.width, size0 = fs();
+      const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'mk-text-in'; inp.dir = 'auto';
+      inp.style.cssText = `position:absolute; left:${e.clientX - sr.left + stage.scrollLeft}px; top:${e.clientY - sr.top + stage.scrollTop}px; transform:translate(-50%,-50%); font:700 ${Math.max(14, size0 * k)}px Cairo, Inter, Arial, sans-serif; color:${markColor}; background:rgba(255,255,255,.85); border:2px dashed ${markColor}; border-radius:6px; padding:0 6px; width:${Math.max(60, size0 * k * 3)}px !important; text-align:center; z-index:5; outline:none;`;
+      stage.appendChild(inp); typing = { inp, p: p0, c: markColor, s: size0 };
+      inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); commitText(); } if (ev.key === 'Escape') { inp.value = ''; commitText(); } ev.stopPropagation(); });
+      inp.addEventListener('input', () => { inp.style.width = Math.max(60, (inp.value.length + 2) * size0 * k * 0.6) + 'px'; });
+      inp.addEventListener('blur', () => setTimeout(commitText, 0));
+      setTimeout(() => inp.focus(), 0);
+    };
+    cv.addEventListener('pointerdown', e => { if (tool === 'text') { e.preventDefault(); startText(e, pt(e)); return; } });
+    cv.addEventListener('pointerdown', e => { if (tool === 'text') return; e.preventDefault(); cv.setPointerCapture(e.pointerId); const p0 = pt(e); cur = { t: tool, c: markColor, w: lw(), p: tool === 'pen' ? [p0] : [p0, p0] }; paint(); });
     cv.addEventListener('pointermove', e => { if (!cur) return; const p1 = pt(e); if (cur.t === 'pen') cur.p.push(p1); else cur.p[1] = p1; paint(); });
     const end = () => { if (!cur) return; strokes.push(cur); cur = null; paint(); };
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
@@ -5402,6 +5431,7 @@ function nbImgMark(el) {
     m.querySelector('#mkPick').addEventListener('input', e => { markColor = e.target.value; m.querySelectorAll('[data-mkc]').forEach(q => q.classList.remove('on')); m.querySelector('.mk-plus').style.background = markColor; });
     const rs = m.querySelector('#mkReset'); if (rs) rs.addEventListener('click', () => { pushHistory(); el.src = el.srcOrig; delete el.srcOrig; closeModal(); render(); scheduleSave(); toast('Marks removed'); });
     m.querySelector('#mkSave').addEventListener('click', () => {
+      commitText();
       if (!strokes.length) { closeModal(); return; }
       pushHistory(); if (!el.srcOrig) el.srcOrig = el.src;
       el.src = cv.toDataURL('image/jpeg', 0.92);
@@ -5699,7 +5729,35 @@ function drawPath(pts) {
 }
 function drawSvg(el) {
   const op = el.opacity == null ? 1 : el.opacity;
-  return `<svg width="100%" height="100%" viewBox="0 0 ${el.ow || el.width} ${el.oh || el.height}" preserveAspectRatio="none" style="display:block; overflow:visible;${el.tool === 'highlighter' ? ' mix-blend-mode:multiply;' : ''}"><path d="${drawPath(el.pts)}" fill="none" stroke="${el.color}" stroke-width="${el.thickness}" stroke-opacity="${op}" stroke-linecap="${el.tool === 'highlighter' ? 'butt' : 'round'}" stroke-linejoin="round" vector-effect="non-scaling-stroke" style="pointer-events:visibleStroke;"/></svg>`;
+  // one drawing made of several strokes (merged when you finish drawing)
+  const parts = el.parts && el.parts.length ? el.parts.map(q => ({ ...q, color: el.color !== el.color0 ? el.color : q.color, thickness: q.thickness * ((el.thickness || 1) / (el.thick0 || el.thickness || 1)) }))
+    : [{ pts: el.pts, color: el.color, thickness: el.thickness, opacity: op, tool: el.tool }];
+  const hl = parts.every(q => q.tool === 'highlighter');
+  return `<svg width="100%" height="100%" viewBox="0 0 ${el.ow || el.width} ${el.oh || el.height}" preserveAspectRatio="none" style="display:block; overflow:visible;${hl ? ' mix-blend-mode:multiply;' : ''}">${parts.map(q => `<path d="${drawPath(q.pts)}" fill="none" stroke="${q.color}" stroke-width="${q.thickness}" stroke-opacity="${q.opacity == null ? op : q.opacity}" stroke-linecap="${q.tool === 'highlighter' ? 'butt' : 'round'}" stroke-linejoin="round" vector-effect="non-scaling-stroke" style="pointer-events:visibleStroke;"/>`).join('')}${parts.map(q => `<path class="draw-hit" d="${drawPath(q.pts)}" fill="none" stroke="transparent" stroke-width="${Math.max(16, q.thickness + 12)}" stroke-linecap="round" vector-effect="non-scaling-stroke" style="pointer-events:stroke; cursor:move;"/>`).join('')}</svg>`;
+}
+// when you close the pen, everything you drew in that go becomes ONE drawing you can click, move, resize
+let drawSession = null;   // { page, ids }
+function mergeDrawSession() {
+  const ses = drawSession; drawSession = null;
+  const p = getPage(); if (!ses || !p || p.id !== ses.page) return;
+  const els = ses.ids.map(id => p.elements.find(e => e.id === id && e.type === 'draw')).filter(Boolean);
+  if (!els.length) return;
+  if (els.length === 1) { selectedId = els[0].id; render(); return; }
+  const abs = [];
+  els.forEach(e => { const kx = e.width / (e.ow || e.width), ky = e.height / (e.oh || e.height);
+    const subs = e.parts && e.parts.length ? e.parts : [{ pts: e.pts, color: e.color, thickness: e.thickness, opacity: e.opacity, tool: e.tool }];
+    subs.forEach(q => abs.push({ ...q, pts: q.pts.map((v, i) => i % 2 ? e.y + v * ky : e.x + v * kx) })); });
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, pad = 0;
+  abs.forEach(q => { pad = Math.max(pad, Math.ceil(q.thickness / 2) + 2); for (let i = 0; i < q.pts.length; i += 2) { minX = Math.min(minX, q.pts[i]); maxX = Math.max(maxX, q.pts[i]); minY = Math.min(minY, q.pts[i + 1]); maxY = Math.max(maxY, q.pts[i + 1]); } });
+  const ox = Math.round(minX - pad), oy = Math.round(minY - pad), w = Math.max(4, Math.round(maxX - minX + pad * 2)), h = Math.max(4, Math.round(maxY - minY + pad * 2));
+  const m = newElement('draw');
+  Object.assign(m, { x: ox, y: oy, width: w, height: h, ow: w, oh: h, tool: abs[0].tool, color: abs[0].color, color0: abs[0].color, thickness: abs[0].thickness, thick0: abs[0].thickness, opacity: 1, pts: [],
+    parts: abs.map(q => ({ ...q, pts: q.pts.map((v, i) => Math.round((v - (i % 2 ? oy : ox)) * 10) / 10) })) });
+  pushHistory();
+  const at = p.elements.indexOf(els[0]); const drop = new Set(els);
+  p.elements = p.elements.filter(e => !drop.has(e)); p.elements.splice(Math.min(at, p.elements.length), 0, m);
+  selectedId = m.id; render(); scheduleSave();
+  toast('Your drawing is one piece now — drag it to move ✓');
 }
 function drawToolsHtml() {
   const t = drawTool, cfg = t ? DRAW_TOOLS[t] : null;
@@ -5725,6 +5783,7 @@ function setDrawTool(t) {
   refreshDrawUi();
 }
 function refreshDrawUi() {
+  if (!drawTool && drawSession) setTimeout(mergeDrawSession, 0);
   const box = document.getElementById('drawBox'); if (box) { box.innerHTML = drawToolsHtml(); wireDrawUi(box); }
   ensureDrawLayer();
   document.body.classList.toggle('drawing', !!drawTool);
@@ -5757,7 +5816,7 @@ function ensureDrawLayer() {
       if (el.type !== 'draw') return false;
       const sx = el.width / (el.ow || el.width), sy = el.height / (el.oh || el.height), tol = R + el.thickness / 2;
       if (x < el.x - tol || y < el.y - tol || x > el.x + el.width + tol || y > el.y + el.height + tol) return false;
-      for (let i = 0; i < el.pts.length; i += 2) if (Math.hypot(el.x + el.pts[i] * sx - x, el.y + el.pts[i + 1] * sy - y) <= tol) return true;
+      for (const P of (el.parts && el.parts.length ? el.parts.map(q => q.pts) : [el.pts])) for (let i = 0; i < P.length; i += 2) if (Math.hypot(el.x + P[i] * sx - x, el.y + P[i + 1] * sy - y) <= tol) return true;
       return false;
     });
     if (!hit.length) return;
@@ -5797,6 +5856,8 @@ function ensureDrawLayer() {
     const pad = Math.ceil(cfg.size / 2) + 2;
     const w = Math.max(4, Math.round(maxX - minX + pad * 2)), h = Math.max(4, Math.round(maxY - minY + pad * 2));
     const el = newElement('draw');
+    if (!drawSession || drawSession.page !== p.id) drawSession = { page: p.id, ids: [] };
+    drawSession.ids.push(el.id);
     Object.assign(el, { x: Math.round(minX - pad), y: Math.round(minY - pad), width: w, height: h, ow: w, oh: h, tool: drawTool, color: cfg.color, thickness: cfg.size, opacity: cfg.op / 100,
       pts: done.map((v, i) => Math.round((v - (i % 2 ? minY - pad : minX - pad)) * 10) / 10) });
     pushHistory();
@@ -5891,7 +5952,7 @@ function layerLabel(el) {
   if (el.type === 'table') return `<span class="ly-ico">▦</span><span class="ly-txt">Table ${el.rows || (el.cells || []).length}×${el.cols || ((el.cells || [])[0] || []).length}</span>`;
   if (el.type === 'link') return `<span class="ly-ico">🔗</span><span class="ly-txt">${esc(el.label || el.url || 'Link')}</span>`;
   if (el.type === 'chart') return `<span class="ly-shape">${chartPreview(el.kind)}</span><span class="ly-txt">Chart · ${esc(CHART_NAME[el.kind] || '')}</span>`;
-  if (el.type === 'draw') return `<span class="ly-shape"><svg viewBox="0 0 ${el.ow || el.width} ${el.oh || el.height}" preserveAspectRatio="xMidYMid meet" width="36" height="22"><path d="${drawPath(el.pts)}" fill="none" stroke="${el.color}" stroke-width="${Math.max(2, el.thickness)}" stroke-linecap="round" vector-effect="non-scaling-stroke" stroke-opacity="${el.opacity == null ? 1 : el.opacity}"/></svg></span><span class="ly-txt">${esc((DRAW_TOOLS[el.tool] || { name: 'Drawing' }).name)} drawing</span>`;
+  if (el.type === 'draw') return `<span class="ly-shape"><svg viewBox="0 0 ${el.ow || el.width} ${el.oh || el.height}" preserveAspectRatio="xMidYMid meet" width="36" height="22"><path d="${(el.parts && el.parts.length ? el.parts.map(q => drawPath(q.pts)).join(' ') : drawPath(el.pts))}" fill="none" stroke="${el.color}" stroke-width="${Math.max(2, el.thickness)}" stroke-linecap="round" vector-effect="non-scaling-stroke" stroke-opacity="${el.opacity == null ? 1 : el.opacity}"/></svg></span><span class="ly-txt">${esc((DRAW_TOOLS[el.tool] || { name: 'Drawing' }).name)} drawing</span>`;
   return `<span class="ly-txt">${esc(el.type)}</span>`;
 }
 function refreshLayers() {
@@ -6043,6 +6104,7 @@ function plPathD(el) {
   const [x1, y1, x2, y2] = el.pts;
   if (el.kind === 'curve' && el.ctl) return `M${x1},${y1} Q${el.ctl[0]},${el.ctl[1]} ${x2},${y2}`;
   if (el.kind === 'elbow') { const m = el.mid != null ? el.mid : (x1 + x2) / 2; return `M${x1},${y1} H${m} V${y2} H${x2}`; }
+  if (el.kind === 'corner') return `M${x1},${y1} V${y2} H${x2}`;   // L shape: down/up first, then to the side you dragged
   return `M${x1},${y1} L${x2},${y2}`;
 }
 function plSvg(el) {
@@ -6137,7 +6199,7 @@ function ensureLineLayer() {
     if (Math.hypot(x - sx, y - sy) < 12) { x = sx + 180; y = sy + (lineTool === 'straight' ? 0 : 70); }   // a click → a ready-made line
     if (lineTool === 'straight' && Math.abs(y - sy) < 6) y = sy;
     const p = getPage(); if (!p) return;
-    const el = newElement('pline'); el.kind = lineTool;
+    const el = newElement('pline'); el.kind = lineTool; if (lineTool === 'corner') el.endEnd = 'arrow';
     el.thickness = lineDef.w || el.thickness; if (lineDef.d && lineDef.d !== 'solid') el.dash = lineDef.d; if (lineDef.f) el.opacity = 0.45; if (lineDef.c) el.color = lineDef.c;
     plSet(el, plDefaults(el, { x1: sx, y1: sy, x2: x, y2: y }));
     pushHistory(); p.elements.push(el); selectedId = el.id;
@@ -6166,8 +6228,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => { if (e.target.matches && e.target.matches('[data-ltpick]')) { lineDef.c = e.target.value; if (!customColors.includes(e.target.value)) { customColors.push(e.target.value); save(); } saveLineDef(); } });
 function lineToolsHtml() {
-  const ico = { straight: '<path d="M5 19 L19 5"/><circle cx="5" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="currentColor"/>', curve: '<path d="M5 18 C5 9, 19 15, 19 6"/><circle cx="5" cy="18" r="2" fill="currentColor"/><circle cx="19" cy="6" r="2" fill="currentColor"/>', elbow: '<path d="M5 19 V9 H19"/><circle cx="5" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="9" r="2" fill="currentColor"/>' };
-  return `<div class="layer-hint" style="margin-bottom:6px;">Pick one, then drag on the page from where it starts to where it ends</div><div class="line-tools">${[['straight', 'Straight'], ['curve', 'Curved'], ['elbow', 'Elbow']].map(([k, n]) => `<button class="draw-btn ${lineTool === k ? 'on' : ''}" data-linetool="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico[k]}</svg><span>${n}</span></button>`).join('')}</div>${lineOptsHtml()}`;
+  const ico = { straight: '<path d="M5 19 L19 5"/><circle cx="5" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="currentColor"/>', curve: '<path d="M5 18 C5 9, 19 15, 19 6"/><circle cx="5" cy="18" r="2" fill="currentColor"/><circle cx="19" cy="6" r="2" fill="currentColor"/>', elbow: '<path d="M5 19 V9 H19"/><circle cx="5" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="9" r="2" fill="currentColor"/>', corner: '<path d="M5 3 V17 H18"/><path d="M14 13 L18 17 L14 21"/>' };
+  return `<div class="layer-hint" style="margin-bottom:6px;">Pick one, then drag on the page from where it starts to where it ends</div><div class="line-tools">${[['straight', 'Straight'], ['curve', 'Curved'], ['elbow', 'Elbow'], ['corner', 'L Arrow']].map(([k, n]) => `<button class="draw-btn ${lineTool === k ? 'on' : ''}" data-linetool="${k}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ico[k]}</svg><span>${n}</span></button>`).join('')}</div>${lineOptsHtml()}`;
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && lineTool) { lineTool = null; setLineTool(null); } });
 
@@ -6803,6 +6865,18 @@ function attachOneElement(wrap, p) {
       plDrag(e, plEl, 'body');
     });
   }
+  // a drawing: press on its lines and drag to move it
+  const drEl = p.elements.find(x => x.id === wrap.dataset.el && x.type === 'draw');
+  if (drEl) wrap.addEventListener('pointerdown', e => {
+    if (!e.target.closest('.draw-hit') || e.button !== 0 || drawTool) return;
+    e.preventDefault(); e.stopPropagation();
+    if (selectedId !== drEl.id) selectElement(drEl.id, p);
+    const s0 = plPoint(e), x0 = drEl.x, y0 = drEl.y; let moved = false;
+    const mv = ev => { const [x, y] = plPoint(ev); if (!moved && Math.hypot(x - s0[0], y - s0[1]) < 3) return; if (!moved) { moved = true; pushHistory(); }
+      drEl.x = Math.round(x0 + x - s0[0]); drEl.y = Math.round(y0 + y - s0[1]); const w = document.querySelector(`[data-el="${drEl.id}"]`); if (w) { w.style.left = drEl.x + 'px'; w.style.top = drEl.y + 'px'; } };
+    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (moved) { scheduleSave(); render(); } };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+  }, true);
   // tables & links: the first click only picks them (frame shows — drag to move); the next click writes in a cell / uses the link
   const kind = (p.elements.find(x => x.id === wrap.dataset.el) || {}).type;
   if (kind === 'table' || kind === 'link' || kind === 'sound' || kind === 'fileref') {
@@ -10538,8 +10612,8 @@ function bkRender() {
       return;
     }
     if (bkView === 'notes') {
-      document.getElementById('bkHeadTitle').textContent = '📝 Notes';
-      crumbs.innerHTML = home + '<span>›</span><span class="here">Notes</span>';
+      document.getElementById('bkHeadTitle').textContent = '📝 Summaries';
+      crumbs.innerHTML = home + '<span>›</span><span class="here">Summaries</span>';
       bkBtns(['bkBack']);
       const notes = notebooks.filter(n => n.doc).sort((a, b2) => (b2.doc.t || 0) - (a.doc.t || 0));
       lib.innerHTML = `<div style="grid-column:1/-1; margin-bottom:6px;"><button class="action btn-primary" data-newnote>+ New note</button></div>` + (notes.map(n => `<div class="fl-wrap"><button class="fl-item" data-opennote="${n.id}"${n.color ? ` style="background:${n.color}; border-color:${n.color};"` : ''}>
@@ -10571,7 +10645,7 @@ function bkRender() {
     const nPdf = pdfFiles.length + books.filter(x => x.kind !== 'images').length, nPics = books.filter(x => x.kind === 'images').length;
     lib.innerHTML = `<button class="bk-tile" data-bkgo="bkpdf"><span class="bk-tile-ico" style="background:#5e2f2a; color:#ffb4a8;">PDF</span><span class="bk-tile-t">📄 PDF</span><span class="bk-tile-m">${pdfFolders.length} folder${pdfFolders.length === 1 ? '' : 's'} · ${nPdf} file${nPdf === 1 ? '' : 's'}</span></button>
       <button class="bk-tile" data-bkgo="bkimg"><span class="bk-tile-ico" style="background:#2f3f5e; color:#9cb8ff;">🖼</span><span class="bk-tile-t">Edit pictures</span><span class="bk-tile-m">Screenshots → one clear PDF${(() => { const n = books.filter(x => x.kind === 'images').reduce((t, x) => t + (x.pages || 0), 0); return n ? ' · ' + n + ' picture' + (n === 1 ? '' : 's') + ' waiting' : ''; })()}</span></button>
-      <button class="bk-tile" data-bkgo="bknotes"><span class="bk-tile-ico" style="background:#3a3560; color:#c9b8ff;">📝</span><span class="bk-tile-t">Notes</span><span class="bk-tile-m">Write your lessons, paste pictures → PDF${(() => { const n = notebooks.filter(x => x.doc).length; return n ? ' · ' + n + ' note' + (n === 1 ? '' : 's') : ''; })()}</span></button>`;
+      <button class="bk-tile" data-bkgo="bknotes"><span class="bk-tile-ico" style="background:#3a3560; color:#c9b8ff;">📝</span><span class="bk-tile-t">Summaries</span><span class="bk-tile-m">Write your lessons, paste pictures → PDF${(() => { const n = notebooks.filter(x => x.doc).length; return n ? ' · ' + n + ' note' + (n === 1 ? '' : 's') : ''; })()}</span></button>`;
     return;
   }
   lib.hidden = true; view.hidden = false;
@@ -12767,7 +12841,7 @@ SUB_LISTS.books = {
       <button class="sub-item ${h === 'bkpdf' || h.startsWith('bkpf-') ? 'active' : ''}" data-drgo="bkpdf">📄 PDF</button>
       ${pdfFolders.map(f => `<button class="sub-item ${h === 'bkpf-' + f.id ? 'active' : ''}" data-drgo="bkpf-${f.id}" dir="auto" style="padding-inline-start:28px;">📁 ${escapeHtml(f.name)}</button>`).join('')}
       <button class="sub-item ${h === 'bkimg' ? 'active' : ''}" data-drgo="bkimg">🖼 Edit pictures</button>
-      <button class="sub-item ${h === 'bknotes' ? 'active' : ''}" data-drgo="bknotes">📝 Notes</button>
+      <button class="sub-item ${h === 'bknotes' ? 'active' : ''}" data-drgo="bknotes">📝 Summaries</button>
     </div>`;
   },
 };
