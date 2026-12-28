@@ -8125,9 +8125,10 @@ function closePop() {
 // Deleting a note / notebook removes it for good — also all its copies and pictures in Google Drive (to keep Drive space free)
 function deleteForGood(id, after) {
   const n = notebooks.find(x => x.id === id); if (!n) return;
-  openModal(`<h2>Delete “${escapeHtml(n.title || 'Untitled')}” for good?</h2>
-    <p>Its ${n.pages.length} page${n.pages.length === 1 ? '' : 's'} <b>and all its copies in Google Drive</b> will be deleted <b>for good</b> — they can’t be brought back. PDFs you already saved or sent stay.</p>
-    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="dfgOk" style="background:#e5484d; color:#fff;">Delete for good</button></div>`, m => {
+  openModal(`<h2>Delete “${escapeHtml(n.title || 'Untitled')}”?</h2>
+    <p style="font-size:16px;">It will be deleted <b>from here</b> and <b>from your Google Drive</b> too.<br>You can’t get it back.</p>
+    <p dir="rtl" style="font-size:16px;">بينحذف <b>من هنا</b> و<b>من Google Drive</b> كمان، وما يرجع.</p>
+    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="dfgOk" style="background:#e5484d; color:#fff;">Delete from here and Drive</button></div>`, m => {
     m.querySelector('#dfgOk').addEventListener('click', () => {
       const paths = [];
       n.pages.forEach(p => { paths.push('page-' + p.id); (p.elements || []).forEach(e => { if (e.type === 'image') paths.push('img-' + e.id); }); });
