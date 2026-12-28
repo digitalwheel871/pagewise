@@ -1858,7 +1858,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:05 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:10 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -7992,8 +7992,8 @@ ITEM_ACTIONS.note = {
     openNotebook(id, 1);
     setTimeout(() => downloadPdf(false), 700);
   },
-  tools: [['versions', '🛟', 'Get back an older version']],
-  tool(id, k) { if (k === 'versions') nbRestore(id); },
+  tools: [['copies', '🛟', 'Copies of this note'], ['versions', '🔎', 'Find a lost page']],
+  tool(id, k) { if (k === 'copies') nbCopies(id); if (k === 'versions') nbRestore(id); },
   remove(id) {
     const n = notebooks.find(x => x.id === id); if (!n) return;
     openModal(`<h2>Delete “${escapeHtml(n.title || 'note')}”?</h2><p>Its ${n.pages.length} page${n.pages.length === 1 ? '' : 's'} will be deleted. PDFs you already saved stay.</p>
@@ -8003,6 +8003,83 @@ ITEM_ACTIONS.note = {
   },
 };
 // 🛟 Get back an older version of a note — Google Drive keeps the earlier copies of each page
+// 🛟 Copies of a whole note: “Copy 1 — time — 4 pages”; open it to see its pages as they were then
+async function nbCopies(id) {
+  const nb = notebooks.find(x => x.id === id); if (!nb) return;
+  if (!DRIVE_MODE || !store.db) { toast('Copies come from Google Drive — wait until it says “Saved”'); return; }
+  const base = 'data/users/' + store.uid;
+  const fmt = t => { const d = new Date(t), h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0'); return `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })}, ${(h % 12) || 12}:${m} ${h < 12 ? 'ص' : 'م'}`; };
+  openModal(`<div class="modal-wide-mark"></div><div style="display:flex; align-items:center; gap:10px;"><h2 style="flex:1; margin:0;">🛟 Copies of “${escapeHtml(nb.title || 'Note')}”</h2><button data-close title="Close" style="width:34px; height:34px; border-radius:50%; border:0; background:#e5484d; color:#fff; font:700 16px/1 Inter, sans-serif; cursor:pointer; flex:none;">✕</button></div>
+    <p style="margin:6px 0 8px; opacity:.85;">Each copy is the whole note as it was at that time. Open one to see its pages.</p>
+    <div id="cpBox" style="max-height:66vh; overflow:auto;"><p>Looking in Google Drive… (this can take a minute)</p></div>`, async m => {
+    m.classList.add('wide');
+    const box = m.querySelector('#cpBox');
+    let files, profRevs;
+    try { files = await DRV.allPages(); profRevs = (await DRV.revisions(base + '/profile')).slice(0, 120); }
+    catch (e) { box.innerHTML = '<p>Couldn’t read Google Drive — try again in a minute.</p>'; return; }
+    const fileOf = Object.fromEntries(files.map(f => [f.p.slice(5), f]));
+    // the notebook's list of pages at each saved time
+    const lists = [];
+    for (let k = 0; k < profRevs.length; k += 6) {
+      await Promise.all(profRevs.slice(k, k + 6).map(async r => { try { const d = await DRV.revision(base + '/profile', r.id); const n = d && (d.notebooks || []).find(x => x.id === nb.id); if (n && n.pageIds) lists.push({ t: r.modifiedTime, ids: n.pageIds }); } catch (e) {} }));
+      box.innerHTML = `<p>Looking in Google Drive… ${Math.min(k + 6, profRevs.length)} / ${profRevs.length}</p>`;
+    }
+    lists.push({ t: new Date().toISOString(), ids: nb.pages.map(p => p.id), now: true });
+    lists.sort((a, b) => (a.t > b.t ? 1 : -1));
+    // one copy per change of pages, or per 20 minutes
+    const copies = []; let last = null;
+    lists.forEach(L => { const key = L.ids.join(','); if (!last || key !== last.key || new Date(L.t) - new Date(last.t) > 20 * 60000 || L.now) { copies.push({ ...L, key }); last = { key, t: L.t }; } });
+    copies.reverse();
+    { const n = copies.findIndex(c => c.now); if (n > 0) copies.unshift(copies.splice(n, 1)[0]); }   // "Now" always on top
+    const revCache = {};
+    const pageAt = async (pid, t) => {   // the page as it was at time t
+      const f = fileOf[pid]; if (!f) { const cur = nb.pages.find(p => p.id === pid); return cur ? JSON.parse(JSON.stringify(cur)) : null; }
+      if (!revCache[pid]) revCache[pid] = DRV.fileRevisions(f.id).catch(() => []);
+      const revs = await revCache[pid];   // newest first
+      const r = revs.find(x => x.modifiedTime <= t) || revs[revs.length - 1];
+      const d = r ? await DRV.fileRevision(f.id, r.id) : await DRV.readFile(f.id);
+      return d && d.page ? Object.assign(d.page, { id: pid }) : null;
+    };
+    const fillImgs = async page => { await Promise.all((page.elements || []).map(async e => { if (e.type === 'image' && !e.src && e.srcRef) { try { const d = await DRV.fromBin(base + '/' + e.srcRef); if (d && d.src) e.src = d.src; } catch (err) {} delete e.srcRef; } })); return page; };
+    const preview = page => {
+      const els = page.elements || [];
+      const H = Math.max(400, ...els.map(e => (e.y || 0) + (e.type === 'image' ? (e.width || 160) * 0.8 : e.type === 'box' ? e.height : 60)));
+      const keep = selectedId; selectedId = null;
+      const html = `<div style="background:#fffdf9; border-radius:8px; overflow:hidden; max-height:340px; overflow-y:auto;"><div style="position:relative; width:780px; transform:scale(.62); transform-origin:0 0; height:${H}px; margin-bottom:${-H * 0.38}px; pointer-events:none;">
+        ${page.title ? `<div style="font:600 18px Inter, sans-serif; padding:8px 12px; border-bottom:3px solid #4a4640;" dir="auto">${escapeHtml(page.title)}</div>` : ''}
+        <div class="canvas" style="position:relative; height:${H}px; background:${page.bgColor || '#fffdf9'};">${els.map(e => renderElement(e)).join('')}</div></div></div>`;
+      selectedId = keep; return html;
+    };
+    const showList = () => {
+      box.innerHTML = copies.map((c, k) => `<div style="display:flex; align-items:center; gap:12px; padding:10px 6px; border-bottom:1px solid rgba(128,128,128,.25);">
+        <span style="min-width:30px; font-weight:800; color:#e3b341;">${k + 1}.</span>
+        <span style="flex:1; font-weight:600;">${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)}</span>
+        <span style="min-width:80px;">${c.ids.length} page${c.ids.length === 1 ? '' : 's'}</span>
+        <button class="btn-yellow" data-cpopen="${k}" style="padding:6px 14px;">Open</button></div>`).join('');
+      box.querySelectorAll('[data-cpopen]').forEach(b => b.addEventListener('click', () => openCopy(+b.dataset.cpopen)));
+    };
+    const openCopy = async k => {
+      const c = copies[k];
+      box.innerHTML = `<p><button class="btn-soft" id="cpBack">← All copies</button> <b>${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)}</b> · loading its pages…</p>`;
+      box.querySelector('#cpBack').addEventListener('click', showList);
+      const pages = [];
+      for (const pid of c.ids) { try { const pg = await pageAt(pid, c.t); if (pg) pages.push(await fillImgs(pg)); } catch (e) {} }
+      box.innerHTML = `<div style="display:flex; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap;"><button class="btn-soft" id="cpBack">← All copies</button><b style="flex:1;">${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)} · ${pages.length} pages</b>${c.now ? '' : '<button class="btn-yellow" id="cpAll">Bring back this whole copy</button>'}</div>` +
+        pages.map((pg, i) => `<div style="margin:0 0 14px;"><div style="display:flex; align-items:center; gap:10px; margin-bottom:5px;"><b style="flex:1;">Page ${i + 1} · ${(pg.elements || []).length} items <span dir="auto" style="opacity:.75; font-weight:500;">${escapeHtml(pg.title || '')}</span></b>${c.now ? '' : `<button class="btn-soft" data-cpone="${i}" style="padding:5px 12px;">Bring back this page</button>`}</div>${preview(pg)}</div>`).join('');
+      box.querySelector('#cpBack').addEventListener('click', showList);
+      const done = msg => { syncActive(); save(); closeModal(); openNotebook(nb.id, 1); toast(msg); };
+      const all = box.querySelector('#cpAll');
+      if (all) all.addEventListener('click', () => { pushHistory(); nb.pages = pages.map(p => JSON.parse(JSON.stringify(p))); done(`Copy ${k + 1} brought back ✓`); });
+      box.querySelectorAll('[data-cpone]').forEach(b => b.addEventListener('click', () => {
+        const pg = JSON.parse(JSON.stringify(pages[+b.dataset.cpone])); pushHistory();
+        const at = nb.pages.findIndex(p => p.id === pg.id);
+        if (at >= 0) nb.pages[at] = pg; else nb.pages.splice(Math.min(+b.dataset.cpone, nb.pages.length), 0, pg);
+        done(`Page ${+b.dataset.cpone + 1} of copy ${k + 1} brought back ✓`);
+      }));
+    };
+    showList();
+  });
+}
 let rvShowAll = false, rvOnlyPage = 0;
 function nbRestoreAll(id) { rvShowAll = true; nbRestore(id); }
 async function nbRestore(id) {
