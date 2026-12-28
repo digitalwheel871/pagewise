@@ -1712,6 +1712,7 @@
         <span class="sync-state" data-sync></span>
         <button class="nav-btn" id="saveProjectBtn">Save project</button>
         <button class="nav-btn" id="docVerBtn" hidden title="Get back an older version">🛟 Versions</button>
+        <button class="nav-btn" id="tidyBtn" hidden style="background:#e5484d; color:#fff; border-color:#e5484d; font-weight:700;">🧹 Tidy copies</button>
         <button class="nav-btn" id="docSaveBtn" hidden style="background:#e3b341; color:#2a2410; border-color:#e3b341; font-weight:700;">📄 Save as PDF</button>
         <button class="nav-btn" id="downloadPdfBtn">Download as PDF</button>
       </div>
@@ -1867,7 +1868,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:50 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 6:00 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -3961,6 +3962,7 @@ function renderInner() {
   { const bl = document.getElementById('nbBackLink'); bl.href = isDoc ? '#bknotes' : '#notebook'; bl.innerHTML = isDoc ? '&larr; All notes' : '&larr; All notebooks'; }
   document.getElementById('docSaveBtn').hidden = !isDoc;
   document.getElementById('docVerBtn').hidden = true;   // (kept in the note's ⋮ menu only)
+  { const tb = document.getElementById('tidyBtn'), n = nb.pages.filter(p => COPY_RX.test(p.title || '')).length; tb.hidden = !n; tb.textContent = `🧹 Tidy copies (${n})`; }
   { const ds = document.getElementById('nbDirSeg'); ds.hidden = !isDoc; ds.querySelectorAll('[data-nbdir]').forEach(b => b.classList.toggle('on', (nb.dir || 'ltr') === b.dataset.nbdir)); }
   document.getElementById('downloadPdfBtn').style.display = isDoc ? 'none' : '';
   document.getElementById('deleteNbBtn').textContent = isDoc ? 'Delete note' : 'Delete notebook';
@@ -7091,6 +7093,38 @@ document.addEventListener('pointerdown', e => {
 }, true);
 function nbRtl() { const nb = activeNotebook(); return !!(nb && nb.dir === 'rtl'); }
 function nbStartX(w) { const c = document.getElementById('canvas'); const W = c ? c.clientWidth : 760; return Math.max(0, Math.round(W - (w || 160) - 30)); }
+// pages brought back as copies ("… — copy 28 Dec, 5:19 م"): keep the fullest of each lesson, remove the rest
+const COPY_RX = / — copy \d{1,2} \w{3}, \d{1,2}:\d{2} [صم]$/;
+function pageWeight(p) { return (p.elements || []).reduce((t, e) => t + 1 + (e.type === 'image' ? 3 : 0) + ((e.text || '').length / 40), 0); }
+function nbTidy() {
+  const nb = activeNotebook(); if (!nb) return;
+  const base = p => (p.title || '').replace(COPY_RX, '').trim();
+  const groups = new Map();
+  nb.pages.forEach((p, i) => { const k = base(p); if (!groups.has(k)) groups.set(k, []); groups.get(k).push({ p, i }); });
+  const plan = [...groups.entries()].filter(([, g]) => g.some(x => COPY_RX.test(x.p.title || ''))).map(([k, g]) => {
+    const best = g.slice().sort((a, b) => pageWeight(b.p) - pageWeight(a.p))[0];
+    return { k, g, best };
+  });
+  if (!plan.length) { toast('No copies to tidy'); return; }
+  const gone = plan.reduce((t, x) => t + x.g.length - 1, 0);
+  openModal(`<h2>🧹 Tidy copies</h2>
+    <p>For each lesson I keep the <b>fullest</b> page (most writing and pictures) and remove the other copies. You can undo with <b>Undo</b>, and the automatic copies keep everything too.</p>
+    <div style="max-height:46vh; overflow:auto;">${plan.map(x => `<div style="padding:8px 4px; border-bottom:1px solid rgba(128,128,128,.25);"><b dir="auto">${escapeHtml(x.k || 'Page with no title')}</b><br>
+      <span style="opacity:.85;">Keep page ${x.best.i + 1} (${(x.best.p.elements || []).length} items) · remove ${x.g.length - 1}: page${x.g.length > 2 ? 's' : ''} ${x.g.filter(y => y !== x.best).map(y => y.i + 1).join(', ')}</span></div>`).join('')}</div>
+    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="tidyGo">Keep the fullest, remove ${gone}</button></div>`, m => {
+    m.querySelector('#tidyGo').addEventListener('click', () => {
+      pushHistory();
+      const firstOf = new Map(); plan.forEach(x => { firstOf.set(x.g.reduce((m, y) => y.i < m.i ? y : m).p, x); });
+      const inPlan = new Set(plan.flatMap(x => x.g.map(y => y.p)));
+      const out = [];
+      nb.pages.forEach(p => { if (firstOf.has(p)) { const x = firstOf.get(p); x.best.p.title = x.k; out.push(x.best.p); } else if (!inPlan.has(p)) out.push(p); });
+      nb.pages = out;
+      syncActive(); save(); closeModal(); openNotebook(nb.id, 1);
+      toast(`Tidied ✓ — ${gone} copies removed, ${nb.pages.length} pages now`);
+    });
+  });
+}
+document.getElementById('tidyBtn').addEventListener('click', nbTidy);
 document.getElementById('nbDirSeg').addEventListener('click', e => {
   const b = e.target.closest('[data-nbdir]'); const nb = activeNotebook(); if (!b || !nb) return;
   pushHistory();
