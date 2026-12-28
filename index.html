@@ -780,6 +780,12 @@
     align-items: center; justify-content: center; z-index: 950; padding: 20px;
   }
   .modal-back.open { display: flex; }
+  /* copies / older versions: a panel beside the note — the note stays usable, it closes only with ✕ */
+  .modal-back.side { background: transparent; pointer-events: none; justify-content: flex-start; align-items: stretch; padding: 0; }
+  .modal-back.side .modal { pointer-events: auto; width: min(560px, 44vw) !important; max-width: none; max-height: 100vh; height: 100vh; border-radius: 0 14px 14px 0; box-shadow: 8px 0 30px rgba(0,0,0,.45); }
+  body.pw-side { margin-left: min(560px, 44vw); }
+  .modal-back.side .modal [style*="max-height:60vh"], .modal-back.side .modal [style*="max-height:66vh"] { max-height: none !important; }
+  .rvck { width: 20px; height: 20px; accent-color: #e3b341; cursor: pointer; flex: none; }
   .modal {
     background: var(--bg-2); border: 1px solid var(--line); border-radius: 16px;
     width: min(440px, 100%); padding: 22px 22px 18px; color: var(--text);
@@ -1861,7 +1867,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:40 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:50 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -2377,12 +2383,29 @@ window.addEventListener('unhandledrejection', e => toastErr('Error', e.reason));
 
 function openModal(html, onReady) {
   const back = document.getElementById('modalBack');
+  back.classList.remove('side'); document.body.classList.remove('pw-side');
   document.getElementById('modal').innerHTML = html;
   back.classList.add('open');
   back.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeModal));
   if (onReady) onReady(document.getElementById('modal'));
 }
-function closeModal() { document.getElementById('modalBack').classList.remove('open'); }
+function closeModal() { const b = document.getElementById('modalBack'); b.classList.remove('open', 'side'); document.body.classList.remove('pw-side'); }
+function modalSide() { document.getElementById('modalBack').classList.add('side'); document.body.classList.add('pw-side'); }
+// "1, 3, 5-8" → [1,3,5,6,7,8]
+function parseNums(txt, max) { const out = new Set(); String(txt || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).split(/[,،\s]+/).forEach(p => { const m = p.match(/^(\d+)(?:-(\d+))?$/); if (!m) return; let a = +m[1], b = m[2] ? +m[2] : a; if (a > b) [a, b] = [b, a]; for (let k = a; k <= b && k <= max; k++) if (k >= 1) out.add(k); }); return [...out].sort((a, b) => a - b); }
+// the bar on top of a list: tick all, or type the numbers you want, then bring them back
+function pickBar(id, label) { return `<div id="${id}" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px; margin:0 0 8px; background:rgba(227,179,65,.12); border-radius:10px;">
+  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:700; color:inherit;"><input type="checkbox" class="rvck" data-pickall> All</label>
+  <input type="text" data-picknums placeholder="Numbers: 1, 3, 5-8" style="width:150px !important; padding:6px 10px !important;">
+  <button class="btn-yellow" data-pickgo style="padding:6px 12px;">${label}</button></div>`; }
+function wirePick(root, barId, count, onGo) {
+  const bar = root.querySelector('#' + barId); if (!bar) return;
+  const boxes = () => [...root.querySelectorAll('[data-pk]')];
+  const nums = bar.querySelector('[data-picknums]');
+  bar.querySelector('[data-pickall]').addEventListener('change', e => { boxes().forEach(b => b.checked = e.target.checked); nums.value = ''; });
+  nums.addEventListener('input', () => { const want = new Set(parseNums(nums.value, count)); boxes().forEach(b => b.checked = want.has(+b.dataset.pk + 1)); });
+  bar.querySelector('[data-pickgo]').addEventListener('click', () => { const ks = boxes().filter(b => b.checked).map(b => +b.dataset.pk); if (!ks.length) { toast('Tick the ones you want, or type their numbers'); return; } onGo(ks); });
+}
 // clicking outside closes a window — but only a real click outside (not a drag that ended there), and never the picture editor
 let modalDownOut = false;
 // the mouse wheel anywhere around a tall window scrolls the window
@@ -8091,7 +8114,7 @@ async function nbCopies(id) {
   openModal(`<div class="modal-wide-mark"></div><div style="display:flex; align-items:center; gap:10px;"><h2 style="flex:1; margin:0;">🛟 Copies of “${escapeHtml(nb.title || 'Note')}”</h2><button data-close title="Close" style="width:34px; height:34px; border-radius:50%; border:0; background:#e5484d; color:#fff; font:700 16px/1 Inter, sans-serif; cursor:pointer; flex:none;">✕</button></div>
     <p style="margin:6px 0 8px; opacity:.85;">Each copy is the whole note as it was at that time. Open one to see its pages.</p>
     <div id="cpBox" style="max-height:66vh; overflow:auto;"><p>Looking in Google Drive… (this can take a minute)</p></div>`, async m => {
-    m.classList.add('wide');
+    m.classList.add('wide'); modalSide();
     const box = m.querySelector('#cpBox');
     let fileOf = {};
     const revCache = {};
@@ -8133,14 +8156,21 @@ async function nbCopies(id) {
       box.innerHTML = `<div style="display:flex; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap;"><button class="btn-soft" id="cpBack">← All copies</button><b style="flex:1;">${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)} · ${pages.length} pages</b>${c.now ? '' : '<button class="btn-yellow" id="cpAll">Bring back this whole copy</button>'}</div>` +
         pages.map((pg, i) => `<div style="margin:0 0 14px;"><div style="display:flex; align-items:center; gap:10px; margin-bottom:5px;"><b style="flex:1;">Page ${i + 1} · ${(pg.elements || []).length} items <span dir="auto" style="opacity:.75; font-weight:500;">${escapeHtml(pg.title || '')}</span></b>${c.now ? '' : `<button class="btn-soft" data-cpone="${i}" style="padding:5px 12px;">Bring back this page</button>`}</div>${preview(pg)}</div>`).join('');
       box.querySelector('#cpBack').addEventListener('click', showList);
-      const done = msg => { syncActive(); save(); closeModal(); openNotebook(nb.id, 1); toast(msg); };
+      const done = (msg, pg) => { syncActive(); save(); openNotebook(nb.id, pg || 1); modalSide(); toast(msg); };
+      if (!c.now) { const bar = document.createElement('div'); bar.innerHTML = pickBar('cpPick', 'Bring back ticked pages'); box.insertBefore(bar.firstChild, box.children[1] || null);
+        box.querySelectorAll('[data-cpone]').forEach(b => { const ck = document.createElement('input'); ck.type = 'checkbox'; ck.className = 'rvck'; ck.dataset.pk = b.dataset.cpone; b.parentElement.insertBefore(ck, b.parentElement.firstChild); });
+        wirePick(box, 'cpPick', pages.length, ks => {
+          pushHistory();
+          ks.forEach(i => { const pg = JSON.parse(JSON.stringify(pages[i])); const at = nb.pages.findIndex(p => p.id === pg.id); if (at >= 0) nb.pages[at] = pg; else nb.pages.splice(Math.min(i, nb.pages.length), 0, pg); });
+          done(`${ks.length} page${ks.length === 1 ? '' : 's'} of copy ${k + 1} brought back ✓`, ks[0] + 1);
+        }); }
       const all = box.querySelector('#cpAll');
       if (all) all.addEventListener('click', () => { pushHistory(); nb.pages = pages.map(p => JSON.parse(JSON.stringify(p))); done(`Copy ${k + 1} brought back ✓`); });
       box.querySelectorAll('[data-cpone]').forEach(b => b.addEventListener('click', () => {
         const pg = JSON.parse(JSON.stringify(pages[+b.dataset.cpone])); pushHistory();
         const at = nb.pages.findIndex(p => p.id === pg.id);
         if (at >= 0) nb.pages[at] = pg; else nb.pages.splice(Math.min(+b.dataset.cpone, nb.pages.length), 0, pg);
-        done(`Page ${+b.dataset.cpone + 1} of copy ${k + 1} brought back ✓`);
+        done(`Page ${+b.dataset.cpone + 1} of copy ${k + 1} brought back ✓`, +b.dataset.cpone + 1); b.textContent = '✓ Brought back';
       }));
     };
     const oldCopies = async () => {
@@ -8190,7 +8220,7 @@ async function nbRestore(id) {
     </div>
     <div id="rvList" style="max-height:60vh; overflow:auto;"><p>Looking in Google Drive…</p></div>
     <div class="modal-actions"><button class="btn-soft" data-close>Close</button></div>`, async m => {
-    m.classList.add('wide');
+    m.classList.add('wide'); modalSide();
     const list = m.querySelector('#rvList'); const rows = [];
     const words = pg => { for (const e of (pg.elements || [])) { const t = (e.text || '').replace(/Write here\.\.\./, '').trim(); if (t) return t.slice(0, 60); } return ''; };
     // pages this note had before that are gone now (looked up in Drive's earlier copies of the notebook list, taken out of the Bin)
@@ -8246,10 +8276,10 @@ async function nbRestore(id) {
     rows.length = 0; rows.push(...(showAll ? allRows : shortList));
     const fmt = t => { const d = new Date(t), h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0'); return `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })}, ${(h % 12) || 12}:${m} ${h < 12 ? 'ص' : 'م'}`; };   // 12-hour clock with ص / م
     const head = showAll ? '' : `<p style="margin:0 0 6px; font-weight:600;">Only the copies with <b>more</b> than you have now are shown (${rows.length}). <button class="btn-soft" id="rvAll" style="padding:4px 10px;">Show all</button></p>`;
-    list.innerHTML = head + (rows.length ? '' : '<p>Nothing has more than what you have now.</p>') + rows.map((x, k) => {
+    list.innerHTML = head + (rows.length ? pickBar('rvPick', 'Bring back ticked as new pages') : '<p>Nothing has more than what you have now.</p>') + rows.map((x, k) => {
       const nowCount = (x.pg.elements || []).length, n = (x.page.elements || []).length;
-      return `<div style="display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid rgba(128,128,128,.25);">
-        <span style="min-width:34px; font-weight:800; color:#e3b341;">${k + 1}.</span>
+      return `<div style="display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid rgba(128,128,128,.25); flex-wrap:wrap;">
+        <input type="checkbox" class="rvck" data-pk="${k}"><span style="min-width:34px; font-weight:800; color:#e3b341;">${k + 1}.</span>
         <span style="min-width:62px; font-weight:700;${x.lost ? ' color:#e5484d;' : ''}">${x.lost ? '⚠ Lost page' : 'Page ' + (x.i + 1)}</span>
         <span style="min-width:120px;">${fmt(x.r.modifiedTime)}</span>
         <span style="min-width:80px;${n > nowCount ? ' color:#1f9d55; font-weight:700;' : ''}">${n} item${n === 1 ? '' : 's'}${n > nowCount ? ' ▲' : ''}</span>
@@ -8257,6 +8287,25 @@ async function nbRestore(id) {
         <button class="btn-soft" data-rvview="${k}" style="padding:6px 12px;">👁 View</button><button class="btn-yellow" data-rv="${k}" style="padding:6px 12px;">Bring back</button></div>`;
     }).join('') + `<p style="opacity:.7; font-size:13px; margin-top:8px;">Now: ${nb.pages.map((p, i) => `page ${i + 1} has ${(p.elements || []).length} items`).join(' · ')}. ▲ = more than now.</p>`;
     const all = list.querySelector('#rvAll'); if (all) all.addEventListener('click', () => { closeModal(); setTimeout(() => nbRestoreAll(id), 50); });
+    const withImgs = async page => { let missing = 0; await Promise.all((page.elements || []).map(async e => { if (e.type === 'image' && !e.src && e.srcRef) { try { const d = await DRV.fromBin(base + '/' + e.srcRef); if (d && d.src) e.src = d.src; else missing++; } catch (err) { missing++; } delete e.srcRef; } })); return missing; };
+    // ticked copies come back as NEW pages right after their page — what you have now is not touched
+    wirePick(list, 'rvPick', rows.length, async ks => {
+      const go = list.querySelector('[data-pickgo]'); go.disabled = true; go.textContent = 'Bringing back…';
+      pushHistory(); let added = 0, firstAt = -1;
+      const byPage = {};
+      for (const k of ks) { const x = rows[k]; (byPage[x.pg.id] = byPage[x.pg.id] || []).push(x); }
+      for (const [pid, xs] of Object.entries(byPage)) {
+        let at = nb.pages.findIndex(p => p.id === pid); if (at < 0) at = nb.pages.length - 1;
+        for (const x of xs) {
+          const page = JSON.parse(JSON.stringify(x.page)); await withImgs(page);
+          const np = newPage(); Object.assign(np, page, { id: np.id, title: (page.title || 'Page') + ' — copy ' + fmt(x.r.modifiedTime) });
+          nb.pages.splice(++at, 0, np); added++; if (firstAt < 0) firstAt = at;
+        }
+      }
+      syncActive && syncActive(); save(); openNotebook(nb.id, firstAt + 1); modalSide();
+      go.disabled = false; go.textContent = 'Bring back ticked as new pages';
+      toast(`${added} cop${added === 1 ? 'y' : 'ies'} added as new pages ✓ — your pages are not changed`);
+    });
     // 👁 look at a copy before bringing it back
     const view = m.querySelector('#rvView'), vbox = m.querySelector('#rvViewBox');
     m.querySelector('#rvViewX').addEventListener('click', () => { view.hidden = true; list.style.maxHeight = '60vh'; });
@@ -8293,9 +8342,10 @@ async function nbRestore(id) {
         const at = x.prev ? nb.pages.findIndex(p => p.id === x.prev) + 1 : 0;
         nb.pages.splice(at > 0 ? at : Math.min(x.i, nb.pages.length), 0, Object.assign(page, { id: x.pg.id }));
       }
-      syncActive && syncActive(); save(); closeModal();
+      syncActive && syncActive(); save();
       toast(`Page ${x.i + 1} brought back ✓${missing ? ` — ${missing} picture${missing === 1 ? '' : 's'} couldn’t be found` : ''}`);
-      openNotebook(nb.id, x.i + 1);
+      openNotebook(nb.id, x.i + 1); modalSide();
+      b.disabled = false; b.textContent = '✓ Brought back';
     }));
   });
 }
