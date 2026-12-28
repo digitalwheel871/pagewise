@@ -771,6 +771,8 @@
     font-size: 12.5px; color: var(--text-3);
   }
   .sync-state.ok { color: #8fcfa9; }
+  /* the save status sits on one line beside Settings, always the same width, so nothing on the page moves */
+  .nb-title-row .nb-sync { color: #d9d4c3; flex: none; width: 250px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; font-size: 14px; font-weight: 600; }
   .sync-state.warn { color: #e8b86a; }
   .sync-state.bad { color: #f09a8f; }
 
@@ -1691,6 +1693,7 @@
         <a class="back-link" id="nbBackLink" href="#notebook">&larr; All notebooks</a>
         <div class="nb-title-row">
           <input type="text" class="nb-title-input" id="nbTitle" placeholder="Notebook title" maxlength="80" title="Click to rename">
+          <span class="sync-state nb-sync" data-sync></span>
           <button class="nb-pin nb-set" id="nbSetBtn" title="Show / hide the settings panel">⚙ Settings</button>
           <button class="nb-pin" id="pinNbBtn">📌 Pin to Home</button>
           <button class="nb-del" id="deleteNbBtn">Delete notebook</button>
@@ -1709,7 +1712,6 @@
         <button class="nav-btn" id="redoBtn" title="Redo (Ctrl+Y)">&#8631; Redo</button>
         <span class="dir-seg" id="nbDirSeg" hidden><span>Start from</span><button data-nbdir="rtl">Right ⇦</button><button data-nbdir="ltr">⇨ Left</button></span>
         <span style="flex:1;"></span>
-        <span class="sync-state" data-sync></span>
         <button class="nav-btn" id="saveProjectBtn">Save project</button>
         <button class="nav-btn" id="docVerBtn" hidden title="Get back an older version">🛟 Versions</button>
         <button class="nav-btn" id="copiesBtn" hidden title="Earlier copies of this note">🛟 Copies</button>
@@ -1869,7 +1871,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 6:10 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 7:10 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -2243,6 +2245,18 @@ const DRV = (() => {
     try { const all = await snapList(nbId); for (const x of all.slice(400)) await api('PATCH', `files/${x.id}?fields=id`, JSON.stringify({ trashed: true }), { 'Content-Type': 'application/json' }); } catch (e) {}
     return true;
   }
+  // delete for good (not the Bin): these docs + every automatic copy of the note
+  async function purge(nbId, paths) {
+    await start();
+    const ids = new Set();
+    for (const p of paths) {
+      if (idx[p]) { ids.add(idx[p].id); delete idx[p]; idel('docs', p); }
+      try { (await listAll(`appProperties has { key='p' and value=${q(p)} }`, 'id')).forEach(f => ids.add(f.id)); } catch (e) {}
+    }
+    if (nbId) try { (await listAll(`appProperties has { key='s' and value=${q(nbId)} }`, 'id')).forEach(f => ids.add(f.id)); } catch (e) {}
+    let n = 0; for (const id of ids) { try { const r = await api('DELETE', `files/${id}`); if (r.ok || r.status === 404) n++; } catch (e) {} }
+    return n;
+  }
   async function snapList(nbId) {
     await start();
     const fs = await listAll(`appProperties has { key='s' and value=${q(nbId)} } and trashed=false`, 'id,appProperties,createdTime');
@@ -2252,7 +2266,7 @@ const DRV = (() => {
   async function fileRevisions(fileId) { const r = await api('GET', `files/${fileId}/revisions?pageSize=200&fields=revisions(id,modifiedTime,size)`); const j = await r.json(); return (j.revisions || []).slice().reverse(); }
   async function fileRevision(fileId, revId) { const r = await api('GET', `files/${fileId}/revisions/${revId}?alt=media`); return r.ok ? r.json() : null; }
   async function untrash(fileId, p) { await api('PATCH', `files/${fileId}?fields=id`, JSON.stringify({ trashed: false }), { 'Content-Type': 'application/json' }); if (p) idx[p] = { id: fileId, m: new Date().toISOString() }; }
-  return { start, getToken, folders: () => folders, assets, db, BASE, snapPut, snapList, revisions, revision, fromBin, allPages, readFile, fileRevisions, fileRevision, untrash };
+  return { start, getToken, folders: () => folders, assets, db, BASE, snapPut, snapList, purge, revisions, revision, fromBin, allPages, readFile, fileRevisions, fileRevision, untrash };
 })();
 </script>
 <script>
@@ -2454,7 +2468,7 @@ function setSync(mode, detail) {
   const [text, cls] = map[mode] || ['', ''];
   document.querySelectorAll('[data-sync]').forEach(el => {
     el.textContent = text;
-    el.className = 'sync-state ' + cls;
+    el.classList.remove('ok', 'warn', 'bad'); if (cls) el.classList.add(cls);
   });
 }
 
@@ -8067,7 +8081,8 @@ const ITEM_ACTIONS = {
         m.querySelector('#ccPick').addEventListener('change', e => safe('Color', () => apply(e.target.value)));
       });
     },
-    remove(id) {
+    remove(id) { const n = notebooks.find(x => x.id === id); deleteForGood(id, () => { if (location.hash === '#nb-' + id) { if (n && n.doc) location.hash = 'bknotes'; else goTo('notebook'); } }); },
+    _oldRemove(id) {
       const n = notebooks.find(x => x.id === id); if (!n) return;
       openModal(`
         <h2>Delete notebook?</h2>
@@ -8106,6 +8121,29 @@ function closePop() {
   document.querySelectorAll('.dots.on').forEach(d => d.classList.remove('on'));
 }
 
+// Deleting a note / notebook removes it for good — also all its copies and pictures in Google Drive (to keep Drive space free)
+function deleteForGood(id, after) {
+  const n = notebooks.find(x => x.id === id); if (!n) return;
+  openModal(`<h2>Delete “${escapeHtml(n.title || 'Untitled')}” for good?</h2>
+    <p>Its ${n.pages.length} page${n.pages.length === 1 ? '' : 's'} <b>and all its copies in Google Drive</b> will be deleted <b>for good</b> — they can’t be brought back. PDFs you already saved or sent stay.</p>
+    <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="dfgOk" style="background:#e5484d; color:#fff;">Delete for good</button></div>`, m => {
+    m.querySelector('#dfgOk').addEventListener('click', () => {
+      const paths = [];
+      n.pages.forEach(p => { paths.push('page-' + p.id); (p.elements || []).forEach(e => { if (e.type === 'image') paths.push('img-' + e.id); }); });
+      notebooks = notebooks.filter(x => x.id !== id);
+      pins = pins.filter(p => !(p.kind === 'notebook' && p.ref === id) && p.nb !== id);
+      // keep anything another notebook still uses
+      const still = new Set(); notebooks.forEach(nb => (nb.pages || []).forEach(p => { still.add('page-' + p.id); (p.elements || []).forEach(e => still.add('img-' + e.id)); }));
+      const gone = paths.filter(p => !still.has(p));
+      gone.forEach(p => delete lastSaved[p]);
+      closeModal(); save(); afterItemChange(); after && after();
+      // copies on this device too
+      localSnaps(id).then(all => lsnapOpen().then(d => { const t = d.transaction('snaps', 'readwrite'); all.forEach(x => t.objectStore('snaps').delete(x.key)); })).catch(() => {});
+      if (DRIVE_MODE && store.db) { toast('Deleting from Google Drive…'); DRV.purge(id, gone).then(k => toast(`Deleted for good ✓ — ${k} file${k === 1 ? '' : 's'} removed from Google Drive`), () => toast('Deleted — some Drive files couldn’t be removed, try again later')); }
+      else toast('Deleted ✓');
+    });
+  });
+}
 // Notes (PDF Studio): rename, colour, download as PDF, delete
 ITEM_ACTIONS.note = {
   title: id => (notebooks.find(n => n.id === id) || {}).title || 'Untitled',
@@ -8133,7 +8171,8 @@ ITEM_ACTIONS.note = {
   },
   tools: [['copies', '🛟', 'Copies of this note']],
   tool(id, k) { if (k === 'copies') nbCopies(id); if (k === 'versions') nbRestore(id); },
-  remove(id) {
+  remove(id) { deleteForGood(id, () => { if (location.hash === '#nb-' + id) location.hash = 'bknotes'; bkRender(); }); },
+  _oldRemove(id) {
     const n = notebooks.find(x => x.id === id); if (!n) return;
     openModal(`<h2>Delete “${escapeHtml(n.title || 'note')}”?</h2><p>Its ${n.pages.length} page${n.pages.length === 1 ? '' : 's'} will be deleted. PDFs you already saved stay.</p>
       <div class="modal-actions"><button class="btn-soft" data-close>Cancel</button><button class="btn-yellow" id="ndOk" style="background:#e07a6a; color:#2a1410;">Delete</button></div>`, m => {
