@@ -1861,7 +1861,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:15 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:40 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -2221,11 +2221,30 @@ const DRV = (() => {
     const fs = await listAll(`${q(folders.data)} in parents`, 'id,modifiedTime,trashed,appProperties');
     return fs.filter(f => f.appProperties && /^page-/.test(f.appProperties.p || '')).map(f => ({ id: f.id, p: f.appProperties.p, m: f.modifiedTime, trashed: !!f.trashed }));
   }
+  // automatic copies of a whole note: each one a NEW file in "Pagewise/Backups" — never overwritten
+  let snapFolder = null;
+  async function snapPut(nbId, title, pages) {
+    await start();
+    if (!snapFolder) snapFolder = await findOrMakeFolder('Backups (automatic copies)', folders.root);
+    const t = new Date().toISOString();
+    const d = new Date(), h = d.getHours();
+    const name = `${(title || 'Note').replace(/[\\/]/g, '-')} — ${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })} ${(h % 12) || 12}-${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}.json`;
+    const r = await multipart('POST', `${UP}?uploadType=multipart&fields=id`, { name, parents: [snapFolder], appProperties: { s: nbId, t, n: String(pages.length) }, mimeType: 'application/json' }, new Blob([JSON.stringify({ nbId, title, t, pages })], { type: 'application/json' }));
+    if (!r.ok) throw new Error('snap ' + r.status);
+    // keep the newest 400 copies of each note
+    try { const all = await snapList(nbId); for (const x of all.slice(400)) await api('PATCH', `files/${x.id}?fields=id`, JSON.stringify({ trashed: true }), { 'Content-Type': 'application/json' }); } catch (e) {}
+    return true;
+  }
+  async function snapList(nbId) {
+    await start();
+    const fs = await listAll(`appProperties has { key='s' and value=${q(nbId)} } and trashed=false`, 'id,appProperties,createdTime');
+    return fs.map(f => ({ id: f.id, t: (f.appProperties && f.appProperties.t) || f.createdTime, n: +((f.appProperties && f.appProperties.n) || 0) })).sort((a, b) => (b.t > a.t ? 1 : -1));
+  }
   async function readFile(fileId) { const r = await api('GET', `files/${fileId}?alt=media`); return r.ok ? r.json() : null; }
   async function fileRevisions(fileId) { const r = await api('GET', `files/${fileId}/revisions?pageSize=200&fields=revisions(id,modifiedTime,size)`); const j = await r.json(); return (j.revisions || []).slice().reverse(); }
   async function fileRevision(fileId, revId) { const r = await api('GET', `files/${fileId}/revisions/${revId}?alt=media`); return r.ok ? r.json() : null; }
   async function untrash(fileId, p) { await api('PATCH', `files/${fileId}?fields=id`, JSON.stringify({ trashed: false }), { 'Content-Type': 'application/json' }); if (p) idx[p] = { id: fileId, m: new Date().toISOString() }; }
-  return { start, getToken, folders: () => folders, assets, db, BASE, revisions, revision, fromBin, allPages, readFile, fileRevisions, fileRevision, untrash };
+  return { start, getToken, folders: () => folders, assets, db, BASE, snapPut, snapList, revisions, revision, fromBin, allPages, readFile, fileRevisions, fileRevision, untrash };
 })();
 </script>
 <script>
@@ -2478,6 +2497,41 @@ function splitForRemote() {
   return docs;
 }
 
+// ---------- automatic copies (like Excel's version history) ----------
+const SNAP_EVERY = 2 * 60000, LSNAP_EVERY = 60000;
+const snapState = {};   // nbId → { h: content of last Drive copy, t, lh, lt }
+const nbHash = nb => { const j = JSON.stringify(nb.pages.map(p => ({ ...p, elements: p.elements.map(e => e.type === 'image' ? { ...e, src: (e.src || '').length } : e) }))); let h = 0; for (let i = 0; i < j.length; i++) h = (h * 31 + j.charCodeAt(i)) | 0; return j.length + ':' + h; };
+let lsnapDb = null;
+function lsnapOpen() { if (!lsnapDb) lsnapDb = new Promise((res, rej) => { const r = indexedDB.open('pagewise-copies', 1); r.onupgradeneeded = () => r.result.createObjectStore('snaps', { autoIncrement: true }).createIndex('nb', 'nbId'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); return lsnapDb; }
+async function localSnaps(nbId) {
+  const d = await lsnapOpen();
+  return new Promise(res => { const out = []; const c = d.transaction('snaps').objectStore('snaps').index('nb').openCursor(IDBKeyRange.only(nbId)); c.onsuccess = () => { const k = c.result; if (k) { out.push({ key: k.primaryKey, ...k.value }); k.continue(); } else res(out.sort((a, b) => (b.t > a.t ? 1 : -1))); }; c.onerror = () => res(out); });
+}
+async function localSnapPut(nb) {
+  try {
+    const d = await lsnapOpen();
+    await new Promise(res => { const t = d.transaction('snaps', 'readwrite'); t.objectStore('snaps').add({ nbId: nb.id, title: nb.title, t: new Date().toISOString(), pages: JSON.parse(JSON.stringify(nb.pages)) }); t.oncomplete = res; t.onerror = res; });
+    const all = await localSnaps(nb.id);   // keep the newest 60 on this device
+    if (all.length > 60) await new Promise(res => { const t = d.transaction('snaps', 'readwrite'); all.slice(60).forEach(x => t.objectStore('snaps').delete(x.key)); t.oncomplete = res; t.onerror = res; });
+  } catch (e) {}
+}
+function snapTick(drive) {
+  const now = Date.now();
+  notebooks.forEach(nb => {
+    if (!nb.pages || !nb.pages.length) return;
+    const st = snapState[nb.id] || (snapState[nb.id] = { h: null, t: 0, lh: null, lt: 0 });
+    let h = null; const hash = () => h || (h = nbHash(nb));
+    if (st.lh === null) { st.lh = hash(); st.h = st.h || st.lh; }   // first look after opening: that's the starting point
+    if (hash() !== st.lh && now - st.lt >= LSNAP_EVERY) { st.lh = hash(); st.lt = now; localSnapPut(nb); }
+    if (drive && DRIVE_MODE && hash() !== st.h && now - st.t >= SNAP_EVERY) {
+      st.t = now; const keep = hash();
+      const pages = nb.pages.map(p => ({ ...p, elements: p.elements.map(e => (e.type === 'image' && e.src) ? { ...e, src: null, srcRef: 'img-' + e.id } : e) }));
+      DRV.snapPut(nb.id, nb.title, JSON.parse(JSON.stringify(pages))).then(() => { st.h = keep; }, () => { st.t = 0; });
+    }
+  });
+}
+// a copy also when you leave the page or the tab
+document.addEventListener('visibilitychange', () => { if (document.hidden) Object.values(snapState).forEach(st => { st.t = 0; st.lt = 0; }), setTimeout(() => snapTick(true), 1500); });
 async function remoteSave() {
   const base = 'data/users/' + store.uid;
   const docs = splitForRemote();
@@ -2491,11 +2545,13 @@ async function remoteSave() {
     }
     for (const id of Object.keys(lastSaved)) {
       if (!(id in docs)) {
+        if (id.startsWith('img-')) { delete lastSaved[id]; continue; }   // keep pictures: older copies still use them
         await store.db.doc(base + '/' + id).delete();
         delete lastSaved[id];
       }
     }
     setSync('cloud');
+    try { snapTick(true); } catch (e) {}
     if (!saveTimer && saveBusy <= 1) { unsyncedSince = 0; try { localStorage.removeItem('pw-unsynced'); } catch (e) {} }
     return true;
   } catch (e) {
@@ -2511,6 +2567,7 @@ let saveBusy = 0, lastLocalOk = true;
 function save() {
   clearTimeout(saveTimer); saveTimer = null;
   const okLocal = saveLocal(); lastLocalOk = okLocal;
+  try { snapTick(false); } catch (e) {}
   // "not on Drive yet" — only when this device really holds this very save; if the device couldn't keep it, never prefer the device's copy
   try { if (okLocal && store.ready) localStorage.setItem('pw-unsynced', String(localStamp)); else localStorage.removeItem('pw-unsynced'); } catch (e) {}
   if (!store.ready) {
@@ -8036,23 +8093,7 @@ async function nbCopies(id) {
     <div id="cpBox" style="max-height:66vh; overflow:auto;"><p>Looking in Google Drive… (this can take a minute)</p></div>`, async m => {
     m.classList.add('wide');
     const box = m.querySelector('#cpBox');
-    let files, profRevs;
-    try { files = await DRV.allPages(); profRevs = (await DRV.revisions(base + '/profile')).slice(0, 120); }
-    catch (e) { box.innerHTML = '<p>Couldn’t read Google Drive — try again in a minute.</p>'; return; }
-    const fileOf = Object.fromEntries(files.map(f => [f.p.slice(5), f]));
-    // the notebook's list of pages at each saved time
-    const lists = [];
-    for (let k = 0; k < profRevs.length; k += 6) {
-      await Promise.all(profRevs.slice(k, k + 6).map(async r => { try { const d = await DRV.revision(base + '/profile', r.id); const n = d && (d.notebooks || []).find(x => x.id === nb.id); if (n && n.pageIds) lists.push({ t: r.modifiedTime, ids: n.pageIds }); } catch (e) {} }));
-      box.innerHTML = `<p>Looking in Google Drive… ${Math.min(k + 6, profRevs.length)} / ${profRevs.length}</p>`;
-    }
-    lists.push({ t: new Date().toISOString(), ids: nb.pages.map(p => p.id), now: true });
-    lists.sort((a, b) => (a.t > b.t ? 1 : -1));
-    // one copy per change of pages, or per 20 minutes
-    const copies = []; let last = null;
-    lists.forEach(L => { const key = L.ids.join(','); if (!last || key !== last.key || new Date(L.t) - new Date(last.t) > 20 * 60000 || L.now) { copies.push({ ...L, key }); last = { key, t: L.t }; } });
-    copies.reverse();
-    { const n = copies.findIndex(c => c.now); if (n > 0) copies.unshift(copies.splice(n, 1)[0]); }   // "Now" always on top
+    let fileOf = {};
     const revCache = {};
     const pageAt = async (pid, t) => {   // the page as it was at time t
       const f = fileOf[pid]; if (!f) { const cur = nb.pages.find(p => p.id === pid); return cur ? JSON.parse(JSON.stringify(cur)) : null; }
@@ -8075,17 +8116,20 @@ async function nbCopies(id) {
     const showList = () => {
       box.innerHTML = copies.map((c, k) => `<div style="display:flex; align-items:center; gap:12px; padding:10px 6px; border-bottom:1px solid rgba(128,128,128,.25);">
         <span style="min-width:30px; font-weight:800; color:#e3b341;">${k + 1}.</span>
-        <span style="flex:1; font-weight:600;">${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)}</span>
-        <span style="min-width:80px;">${c.ids.length} page${c.ids.length === 1 ? '' : 's'}</span>
+        <span style="flex:1; font-weight:600;">${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)}${c.src ? ` <span style="opacity:.7; font-weight:500;">${c.src}</span>` : ''}</span>
+        <span style="min-width:80px;">${c.n != null ? c.n : c.ids.length} page${(c.n != null ? c.n : c.ids.length) === 1 ? '' : 's'}</span>
         <button class="btn-yellow" data-cpopen="${k}" style="padding:6px 14px;">Open</button></div>`).join('');
       box.querySelectorAll('[data-cpopen]').forEach(b => b.addEventListener('click', () => openCopy(+b.dataset.cpopen)));
+      if (!usingOld) { const more = document.createElement('p'); more.style.cssText = 'margin:12px 0 0; text-align:center;'; more.innerHTML = '<button class="btn-soft" id="cpOld">Older copies (Drive history, before the automatic copies)</button>'; box.appendChild(more);
+        more.querySelector('#cpOld').addEventListener('click', async () => { box.innerHTML = '<p>Looking in Google Drive… (this can take a minute)</p>'; const old = await oldCopies(); if (!old) return; usingOld = true; copies.length = 0; copies.push(...old); showList(); }); }
     };
     const openCopy = async k => {
       const c = copies[k];
       box.innerHTML = `<p><button class="btn-soft" id="cpBack">← All copies</button> <b>${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)}</b> · loading its pages…</p>`;
       box.querySelector('#cpBack').addEventListener('click', showList);
       const pages = [];
-      for (const pid of c.ids) { try { const pg = await pageAt(pid, c.t); if (pg) pages.push(await fillImgs(pg)); } catch (e) {} }
+      if (c.load) { try { for (const pg of (await c.load())) pages.push(await fillImgs(pg)); } catch (e) {} }
+      else for (const pid of c.ids) { try { const pg = await pageAt(pid, c.t); if (pg) pages.push(await fillImgs(pg)); } catch (e) {} }
       box.innerHTML = `<div style="display:flex; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap;"><button class="btn-soft" id="cpBack">← All copies</button><b style="flex:1;">${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)} · ${pages.length} pages</b>${c.now ? '' : '<button class="btn-yellow" id="cpAll">Bring back this whole copy</button>'}</div>` +
         pages.map((pg, i) => `<div style="margin:0 0 14px;"><div style="display:flex; align-items:center; gap:10px; margin-bottom:5px;"><b style="flex:1;">Page ${i + 1} · ${(pg.elements || []).length} items <span dir="auto" style="opacity:.75; font-weight:500;">${escapeHtml(pg.title || '')}</span></b>${c.now ? '' : `<button class="btn-soft" data-cpone="${i}" style="padding:5px 12px;">Bring back this page</button>`}</div>${preview(pg)}</div>`).join('');
       box.querySelector('#cpBack').addEventListener('click', showList);
@@ -8099,7 +8143,35 @@ async function nbCopies(id) {
         done(`Page ${+b.dataset.cpone + 1} of copy ${k + 1} brought back ✓`);
       }));
     };
-    showList();
+    const oldCopies = async () => {
+    let files, profRevs;
+    try { files = await DRV.allPages(); profRevs = (await DRV.revisions(base + '/profile')).slice(0, 120); }
+    catch (e) { box.innerHTML = '<p>Couldn’t read Google Drive — try again in a minute.</p>'; return null; }
+    fileOf = Object.fromEntries(files.map(f => [f.p.slice(5), f]));
+    // the notebook's list of pages at each saved time
+    const lists = [];
+    for (let k = 0; k < profRevs.length; k += 6) {
+      await Promise.all(profRevs.slice(k, k + 6).map(async r => { try { const d = await DRV.revision(base + '/profile', r.id); const n = d && (d.notebooks || []).find(x => x.id === nb.id); if (n && n.pageIds) lists.push({ t: r.modifiedTime, ids: n.pageIds }); } catch (e) {} }));
+      box.innerHTML = `<p>Looking in Google Drive… ${Math.min(k + 6, profRevs.length)} / ${profRevs.length}</p>`;
+    }
+    lists.push({ t: new Date().toISOString(), ids: nb.pages.map(p => p.id), now: true });
+    lists.sort((a, b) => (a.t > b.t ? 1 : -1));
+    // one copy per change of pages, or per 20 minutes
+    const copies = []; let last = null;
+    lists.forEach(L => { const key = L.ids.join(','); if (!last || key !== last.key || new Date(L.t) - new Date(last.t) > 20 * 60000 || L.now) { copies.push({ ...L, key }); last = { key, t: L.t }; } });
+    copies.reverse();
+    { const n = copies.findIndex(c => c.now); if (n > 0) copies.unshift(copies.splice(n, 1)[0]); }   // "Now" always on top
+      return copies;
+    };
+    // the automatic copies: whole-note snapshots kept as their own files in Drive + on this device
+    let usingOld = false; const copies = [];
+    copies.push({ t: new Date().toISOString(), now: true, n: nb.pages.length, ids: nb.pages.map(p => p.id), load: async () => JSON.parse(JSON.stringify(nb.pages)) });
+    let snaps = [];
+    try { snaps = await DRV.snapList(nb.id); } catch (e) {}
+    snaps.forEach(x => copies.push({ t: x.t, n: x.n, src: '☁ Drive', load: async () => { const d = await DRV.readFile(x.id); return (d && d.pages) || []; } }));
+    try { (await localSnaps(nb.id)).forEach(x => { if (!snaps.some(y => Math.abs(new Date(y.t) - new Date(x.t)) < 90000)) copies.push({ t: x.t, n: x.pages.length, src: '📱 this device', load: async () => JSON.parse(JSON.stringify(x.pages)) }); }); } catch (e) {}
+    copies.sort((a, b) => (a.now ? -1 : b.now ? 1 : b.t > a.t ? 1 : -1));
+    if (copies.length > 1) showList(); else { const old = await oldCopies(); if (!old) return; usingOld = true; copies.length = 0; copies.push(...old); showList(); }
   });
 }
 let rvShowAll = false, rvOnlyPage = 0;
