@@ -1712,6 +1712,7 @@
         <span class="sync-state" data-sync></span>
         <button class="nav-btn" id="saveProjectBtn">Save project</button>
         <button class="nav-btn" id="docVerBtn" hidden title="Get back an older version">🛟 Versions</button>
+        <button class="nav-btn" id="copiesBtn" hidden title="Earlier copies of this note">🛟 Copies</button>
         <button class="nav-btn" id="tidyBtn" hidden style="background:#e5484d; color:#fff; border-color:#e5484d; font-weight:700;">🧹 Tidy copies</button>
         <button class="nav-btn" id="docSaveBtn" hidden style="background:#e3b341; color:#2a2410; border-color:#e3b341; font-weight:700;">📄 Save as PDF</button>
         <button class="nav-btn" id="downloadPdfBtn">Download as PDF</button>
@@ -1868,7 +1869,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 6:00 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 6:10 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -3962,6 +3963,7 @@ function renderInner() {
   { const bl = document.getElementById('nbBackLink'); bl.href = isDoc ? '#bknotes' : '#notebook'; bl.innerHTML = isDoc ? '&larr; All notes' : '&larr; All notebooks'; }
   document.getElementById('docSaveBtn').hidden = !isDoc;
   document.getElementById('docVerBtn').hidden = true;   // (kept in the note's ⋮ menu only)
+  document.getElementById('copiesBtn').hidden = !isDoc;
   { const tb = document.getElementById('tidyBtn'), n = nb.pages.filter(p => COPY_RX.test(p.title || '')).length; tb.hidden = !n; tb.textContent = `🧹 Tidy copies (${n})`; }
   { const ds = document.getElementById('nbDirSeg'); ds.hidden = !isDoc; ds.querySelectorAll('[data-nbdir]').forEach(b => b.classList.toggle('on', (nb.dir || 'ltr') === b.dataset.nbdir)); }
   document.getElementById('downloadPdfBtn').style.display = isDoc ? 'none' : '';
@@ -5968,7 +5970,7 @@ function renderStrip() {
   strip.innerHTML = `<div class="ps-row">${pages.map((pg, i) => `<div role="button" tabindex="0" class="ps-item ${i === current - 1 ? 'on' : ''}" data-psgo="${i + 1}" title="Page ${i + 1}${pg.title ? ' — ' + escapeHtml(pg.title) : ''}"><span class="ps-del" data-psdel="${i + 1}" title="Delete page ${i + 1}">✕</span>${activeNotebook() && activeNotebook().doc ? `<span class="ps-ver" data-psver="${i + 1}" title="Older copies of page ${i + 1}">🛟</span>` : ''}${pageThumb(pg, 56)}<span class="ps-num">${i + 1}</span></div>`).join('')}
     <button class="ps-add" data-psadd title="Add a page at the end">+</button></div>
     <div class="ps-side"><button class="ps-all" data-psall title="See all pages">⊞ All pages</button><span class="ps-count">${current} / ${pages.length}</span></div>`;
-  strip.querySelectorAll('[data-psver]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); const nb = activeNotebook(); if (nb) { rvOnlyPage = +b.dataset.psver; nbRestore(nb.id); } }));
+  strip.querySelectorAll('[data-psver]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); const nb = activeNotebook(); const p = nb && nb.pages[+b.dataset.psver - 1]; if (p) nbCopies(nb.id, p.id); }));
   strip.querySelectorAll('[data-psdel]').forEach(b => b.addEventListener('click', e => {
     e.stopPropagation();
     const n = +b.dataset.psdel; if (!pages[n - 1]) return;
@@ -7125,6 +7127,7 @@ function nbTidy() {
   });
 }
 document.getElementById('tidyBtn').addEventListener('click', nbTidy);
+document.getElementById('copiesBtn').addEventListener('click', () => { const nb = activeNotebook(); if (nb) nbCopies(nb.id); });
 document.getElementById('nbDirSeg').addEventListener('click', e => {
   const b = e.target.closest('[data-nbdir]'); const nb = activeNotebook(); if (!b || !nb) return;
   pushHistory();
@@ -8128,7 +8131,7 @@ ITEM_ACTIONS.note = {
     openNotebook(id, 1);
     setTimeout(() => downloadPdf(false), 700);
   },
-  tools: [['copies', '🛟', 'Copies of this note'], ['versions', '🔎', 'Find a lost page']],
+  tools: [['copies', '🛟', 'Copies of this note']],
   tool(id, k) { if (k === 'copies') nbCopies(id); if (k === 'versions') nbRestore(id); },
   remove(id) {
     const n = notebooks.find(x => x.id === id); if (!n) return;
@@ -8140,13 +8143,14 @@ ITEM_ACTIONS.note = {
 };
 // 🛟 Get back an older version of a note — Google Drive keeps the earlier copies of each page
 // 🛟 Copies of a whole note: “Copy 1 — time — 4 pages”; open it to see its pages as they were then
-async function nbCopies(id) {
+async function nbCopies(id, focusId) {
   const nb = notebooks.find(x => x.id === id); if (!nb) return;
+  const focusNo = focusId ? nb.pages.findIndex(p => p.id === focusId) + 1 : 0;
   if (!DRIVE_MODE || !store.db) { toast('Copies come from Google Drive — wait until it says “Saved”'); return; }
   const base = 'data/users/' + store.uid;
   const fmt = t => { const d = new Date(t), h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0'); return `${d.getDate()} ${d.toLocaleString('en-GB', { month: 'short' })}, ${(h % 12) || 12}:${m} ${h < 12 ? 'ص' : 'م'}`; };
-  openModal(`<div class="modal-wide-mark"></div><div style="display:flex; align-items:center; gap:10px;"><h2 style="flex:1; margin:0;">🛟 Copies of “${escapeHtml(nb.title || 'Note')}”</h2><button data-close title="Close" style="width:34px; height:34px; border-radius:50%; border:0; background:#e5484d; color:#fff; font:700 16px/1 Inter, sans-serif; cursor:pointer; flex:none;">✕</button></div>
-    <p style="margin:6px 0 8px; opacity:.85;">Each copy is the whole note as it was at that time. Open one to see its pages.</p>
+  openModal(`<div class="modal-wide-mark"></div><div style="display:flex; align-items:center; gap:10px;"><h2 style="flex:1; margin:0;">🛟 ${focusId ? 'Copies of page ' + focusNo : 'Copies of “' + escapeHtml(nb.title || 'Note') + '”'}</h2><button data-close title="Close" style="width:34px; height:34px; border-radius:50%; border:0; background:#e5484d; color:#fff; font:700 16px/1 Inter, sans-serif; cursor:pointer; flex:none;">✕</button></div>
+    <p style="margin:6px 0 8px; opacity:.9;">Each line is ${focusId ? 'this page' : 'your note'} at that time — the one with the most <b>items</b> is the fullest. <b>Open</b> it, look, then <b>Put back</b>: it goes back in its own place, no extra pages.</p>
     <div id="cpBox" style="max-height:66vh; overflow:auto;"><p>Looking in Google Drive… (this can take a minute)</p></div>`, async m => {
     m.classList.add('wide'); modalSide();
     const box = m.querySelector('#cpBox');
@@ -8170,42 +8174,45 @@ async function nbCopies(id) {
         <div class="canvas" style="position:relative; height:${H}px; background:${page.bgColor || '#fffdf9'};">${els.map(e => renderElement(e)).join('')}</div></div></div>`;
       selectedId = keep; return html;
     };
+    const loaded = {};   // copy → its pages (loaded once)
+    const loadCopy = async c => { if (!loaded[c.t + (c.src || '')]) loaded[c.t + (c.src || '')] = (async () => { const pages = []; if (c.load) { try { for (const pg of (await c.load())) pages.push(pg); } catch (e) {} } else for (const pid of c.ids) { try { const pg = await pageAt(pid, c.t); if (pg) pages.push(pg); } catch (e) {} } return pages; })(); return loaded[c.t + (c.src || '')]; };
+    const mine = pages => focusId ? pages.filter(p => p.id === focusId) : pages;
+    const itemsOf = pages => mine(pages).reduce((t, p) => t + (p.elements || []).length, 0);
     const showList = () => {
-      box.innerHTML = copies.map((c, k) => `<div style="display:flex; align-items:center; gap:12px; padding:10px 6px; border-bottom:1px solid rgba(128,128,128,.25);">
-        <span style="min-width:30px; font-weight:800; color:#e3b341;">${k + 1}.</span>
-        <span style="flex:1; font-weight:600;">${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)}${c.src ? ` <span style="opacity:.7; font-weight:500;">${c.src}</span>` : ''}</span>
-        <span style="min-width:80px;">${c.n != null ? c.n : c.ids.length} page${(c.n != null ? c.n : c.ids.length) === 1 ? '' : 's'}</span>
+      box.innerHTML = copies.map((c, k) => `<div style="display:flex; align-items:center; gap:10px; padding:10px 6px; border-bottom:1px solid rgba(128,128,128,.25);">
+        <span style="min-width:28px; font-weight:800; color:#e3b341;">${k + 1}.</span>
+        <span style="flex:1; font-weight:600;">${c.now ? 'Now (what you have)' : fmt(c.t)}</span>
+        <span data-cpn="${k}" style="min-width:90px; opacity:.85;">…</span>
         <button class="btn-yellow" data-cpopen="${k}" style="padding:6px 14px;">Open</button></div>`).join('');
       box.querySelectorAll('[data-cpopen]').forEach(b => b.addEventListener('click', () => openCopy(+b.dataset.cpopen)));
-      if (!usingOld) { const more = document.createElement('p'); more.style.cssText = 'margin:12px 0 0; text-align:center;'; more.innerHTML = '<button class="btn-soft" id="cpOld">Older copies (Drive history, before the automatic copies)</button>'; box.appendChild(more);
+      // fill in how full each copy is
+      (async () => { let best = -1, bestK = -1; const ks = copies.map((_, k) => k); let i = 0;
+        await Promise.all([0, 1, 2, 3].map(async () => { while (i < ks.length) { const k = ks[i++]; const pages = await loadCopy(copies[k]); const el = box.querySelector(`[data-cpn="${k}"]`); if (!el) return; const n = itemsOf(pages);
+          el.textContent = focusId ? (mine(pages).length ? `${n} items` : 'not in it') : `${pages.length} pg · ${n} items`; if (n > best) { best = n; bestK = k; } } }));
+        const el = box.querySelector(`[data-cpn="${bestK}"]`); if (el && bestK > 0) { el.style.color = '#1f9d55'; el.style.fontWeight = '800'; el.textContent += ' ★ fullest'; } })();
+      if (!usingOld) { const more = document.createElement('p'); more.style.cssText = 'margin:14px 0 0; text-align:center;'; more.innerHTML = '<button class="btn-soft" id="cpOld" style="font-size:13px;">Search older Google Drive history (slow)</button>'; box.appendChild(more);
         more.querySelector('#cpOld').addEventListener('click', async () => { box.innerHTML = '<p>Looking in Google Drive… (this can take a minute)</p>'; const old = await oldCopies(); if (!old) return; usingOld = true; copies.length = 0; copies.push(...old); showList(); }); }
     };
     const openCopy = async k => {
-      const c = copies[k];
-      box.innerHTML = `<p><button class="btn-soft" id="cpBack">← All copies</button> <b>${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)}</b> · loading its pages…</p>`;
+      const c = copies[k], name = c.now ? 'Now' : fmt(c.t);
+      box.innerHTML = `<p><button class="btn-soft" id="cpBack">← Back to the list</button> <b>${name}</b> · loading…</p>`;
       box.querySelector('#cpBack').addEventListener('click', showList);
-      const pages = [];
-      if (c.load) { try { for (const pg of (await c.load())) pages.push(await fillImgs(pg)); } catch (e) {} }
-      else for (const pid of c.ids) { try { const pg = await pageAt(pid, c.t); if (pg) pages.push(await fillImgs(pg)); } catch (e) {} }
-      box.innerHTML = `<div style="display:flex; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap;"><button class="btn-soft" id="cpBack">← All copies</button><b style="flex:1;">${c.now ? 'Now' : 'Copy ' + (k + 1)} — ${fmt(c.t)} · ${pages.length} pages</b>${c.now ? '' : '<button class="btn-yellow" id="cpAll">Bring back this whole copy</button>'}</div>` +
-        pages.map((pg, i) => `<div style="margin:0 0 14px;"><div style="display:flex; align-items:center; gap:10px; margin-bottom:5px;"><b style="flex:1;">Page ${i + 1} · ${(pg.elements || []).length} items <span dir="auto" style="opacity:.75; font-weight:500;">${escapeHtml(pg.title || '')}</span></b>${c.now ? '' : `<button class="btn-soft" data-cpone="${i}" style="padding:5px 12px;">Bring back this page</button>`}</div>${preview(pg)}</div>`).join('');
+      const all = await loadCopy(c); const pages = [];
+      for (const pg of all) pages.push(await fillImgs(JSON.parse(JSON.stringify(pg))));
+      const show = pages.map((pg, i) => ({ pg, i })).filter(x => !focusId || x.pg.id === focusId);
+      box.innerHTML = `<div style="display:flex; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;"><button class="btn-soft" id="cpBack">← Back to the list</button><b style="flex:1;">${name}</b>${c.now || focusId ? '' : '<button class="btn-yellow" id="cpAll">Put the whole note back like this</button>'}</div>` +
+        (show.length ? '' : '<p>This page is not in this copy.</p>') +
+        show.map(({ pg, i }) => `<div style="margin:0 0 16px;"><div style="display:flex; align-items:center; gap:10px; margin-bottom:5px;"><b style="flex:1;">Page ${i + 1} · ${(pg.elements || []).length} items <span dir="auto" style="opacity:.75; font-weight:500;">${escapeHtml(pg.title || '')}</span></b>${c.now ? '' : `<button class="btn-yellow" data-cpone="${i}" style="padding:6px 14px;">Put this page back</button>`}</div>${preview(pg)}</div>`).join('');
       box.querySelector('#cpBack').addEventListener('click', showList);
       const done = (msg, pg) => { syncActive(); save(); openNotebook(nb.id, pg || 1); modalSide(); toast(msg); };
-      if (!c.now) { const bar = document.createElement('div'); bar.innerHTML = pickBar('cpPick', 'Bring back ticked pages'); box.insertBefore(bar.firstChild, box.children[1] || null);
-        box.querySelectorAll('[data-cpone]').forEach(b => { const ck = document.createElement('input'); ck.type = 'checkbox'; ck.className = 'rvck'; ck.dataset.pk = b.dataset.cpone; b.parentElement.insertBefore(ck, b.parentElement.firstChild); });
-        wirePick(box, 'cpPick', pages.length, ks => {
-          pushHistory();
-          ks.forEach(i => { const pg = JSON.parse(JSON.stringify(pages[i])); const at = nb.pages.findIndex(p => p.id === pg.id); if (at >= 0) nb.pages[at] = pg; else nb.pages.splice(Math.min(i, nb.pages.length), 0, pg); });
-          done(`${ks.length} page${ks.length === 1 ? '' : 's'} of copy ${k + 1} brought back ✓`, ks[0] + 1);
-        }); }
-      const all = box.querySelector('#cpAll');
-      if (all) all.addEventListener('click', () => { pushHistory(); nb.pages = pages.map(p => JSON.parse(JSON.stringify(p))); done(`Copy ${k + 1} brought back ✓`); });
       box.querySelectorAll('[data-cpone]').forEach(b => b.addEventListener('click', () => {
-        const pg = JSON.parse(JSON.stringify(pages[+b.dataset.cpone])); pushHistory();
-        const at = nb.pages.findIndex(p => p.id === pg.id);
-        if (at >= 0) nb.pages[at] = pg; else nb.pages.splice(Math.min(+b.dataset.cpone, nb.pages.length), 0, pg);
-        done(`Page ${+b.dataset.cpone + 1} of copy ${k + 1} brought back ✓`, +b.dataset.cpone + 1); b.textContent = '✓ Brought back';
+        const i = +b.dataset.cpone, pg = JSON.parse(JSON.stringify(pages[i])); pushHistory();
+        let at = nb.pages.findIndex(p => p.id === pg.id);
+        if (at >= 0) nb.pages[at] = pg; else { at = Math.min(i, nb.pages.length); nb.pages.splice(at, 0, pg); }
+        done(`Page ${at + 1} put back ✓ (Undo to change your mind)`, at + 1); b.textContent = '✓ Put back';
       }));
+      const whole = box.querySelector('#cpAll');
+      if (whole) whole.addEventListener('click', () => { pushHistory(); nb.pages = pages.map(p => JSON.parse(JSON.stringify(p))); done('Your note is back like it was at ' + name + ' ✓ (Undo to change your mind)'); whole.textContent = '✓ Put back'; });
     };
     const oldCopies = async () => {
     let files, profRevs;
