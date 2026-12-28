@@ -1857,7 +1857,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 27 Dec · 21:00</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 19:45</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -2386,9 +2386,11 @@ function setSync(mode, detail) {
   });
 }
 
+let localStamp = 0;
 function saveLocal() {
+  localStamp = Date.now();
   try {
-    const base = { notebooks, customColors, siteTitle: siteName, homeBg, bgRecent, shortcuts, gShortcuts, pins, visits, folders, photos, fileFolders, files, flView, gBar: googleBar, myShapes, myCharts, audios, aiChats, books, secNames, pdfFolders, pdfFiles };
+    const base = { savedAt: localStamp, notebooks, customColors, siteTitle: siteName, homeBg, bgRecent, shortcuts, gShortcuts, pins, visits, folders, photos, fileFolders, files, flView, gBar: googleBar, myShapes, myCharts, audios, aiChats, books, secNames, pdfFolders, pdfFiles };
     try {
       localStorage.setItem(LS_KEY, JSON.stringify({ ...base, bgImages, photoData, shapeData, chartData }));
     } catch (e) {
@@ -2481,7 +2483,8 @@ let saveBusy = 0, lastLocalOk = true;
 function save() {
   clearTimeout(saveTimer); saveTimer = null;
   const okLocal = saveLocal(); lastLocalOk = okLocal;
-  if (okLocal && store.ready) { try { localStorage.setItem('pw-unsynced', String(Date.now())); } catch (e) {} }   // cleared once Drive has it
+  // "not on Drive yet" — only when this device really holds this very save; if the device couldn't keep it, never prefer the device's copy
+  try { if (okLocal && store.ready) localStorage.setItem('pw-unsynced', String(localStamp)); else localStorage.removeItem('pw-unsynced'); } catch (e) {}
   if (!store.ready) {
     localDirty = true;
     if (syncMode !== 'loading') setSync(okLocal ? 'local' : 'error', okLocal ? '' : 'Not saved — storage full');
@@ -2589,9 +2592,14 @@ async function connectAccount() {
       const data = hydrateFromRemote(docsById);
       // work on this device that never reached Drive (the connection ran out, then the page was reloaded) wins over Drive's older copy
       const unsynced = (() => { try { return localStorage.getItem('pw-unsynced'); } catch (e) { return null; } })();
-      const localNbs = unsynced && Array.isArray(notebooks) && notebooks.length ? notebooks : null;
+      // trust this device's copy only if it is exactly the save that never reached Drive
+      const localOk = (() => { try { const j = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); return !!(j && j.savedAt && String(j.savedAt) === unsynced); } catch (e) { return false; } })();
+      const localNbs = unsynced && localOk && Array.isArray(notebooks) && notebooks.length ? notebooks : null;
+      if (unsynced && !localOk) { try { localStorage.removeItem('pw-unsynced'); } catch (e) {} }
       if (localNbs) {
         try { localStorage.setItem('pw-before-merge', JSON.stringify({ t: Date.now(), drive: data.notebooks.map(n => ({ id: n.id, title: n.title, pages: n.pages })) })); } catch (e) {}
+        // never lose a page: a page Drive has that this device's copy lacks is kept too, in its place
+        data.notebooks.forEach(dn => { const ln = localNbs.find(x => x.id === dn.id); if (!ln) return; const have = new Set(ln.pages.map(p => p.id)); dn.pages.forEach((p, i) => { if (!have.has(p.id)) ln.pages.splice(Math.min(i, ln.pages.length), 0, p); }); });
         const byId = Object.fromEntries(localNbs.map(n => [n.id, n]));
         data.notebooks = [...localNbs, ...data.notebooks.filter(n => !byId[n.id])];
         setTimeout(() => { toast('Your latest work on this device was kept and saved to Drive ✓'); scheduleSave(); }, 1500);
@@ -7998,6 +8006,19 @@ async function nbRestore(id) {
     m.classList.add('wide');
     const list = m.querySelector('#rvList'); const rows = [];
     const words = pg => { for (const e of (pg.elements || [])) { const t = (e.text || '').replace(/Write here\.\.\./, '').trim(); if (t) return t.slice(0, 60); } return ''; };
+    // pages this note had before that are gone now (looked up in Drive's earlier copies of the notebook list, taken out of the Bin)
+    try {
+      const pr = (await DRV.revisions(base + '/profile')).slice(0, 80);
+      const seen = new Map();   // every page this note ever had → the page that came before it, and when
+      const lists = [];
+      await Promise.all(pr.map(async r => { try { const d = await DRV.revision(base + '/profile', r.id); const n = d && (d.notebooks || []).find(x => x.id === nb.id); if (n && n.pageIds) lists.push({ ids: n.pageIds, t: r.modifiedTime }); } catch (e) {} }));
+      lists.sort((a, b) => (b.t > a.t ? 1 : -1)).forEach(L => L.ids.forEach((id, k) => { if (!seen.has(id)) seen.set(id, { prev: k ? L.ids[k - 1] : null, k, t: L.t }); }));
+      const now = new Set(nb.pages.map(p => p.id));
+      for (const [id, info] of seen) {
+        if (now.has(id)) continue;
+        try { const d = await DRV.fromBin(base + '/page-' + id); if (d && d.page && (d.page.elements || []).length) rows.push({ i: info.k, prev: info.prev, lost: true, pg: { id, elements: [] }, r: { id: 'lost', modifiedTime: info.t }, page: Object.assign(d.page, { id }) }); } catch (e) {}
+      }
+    } catch (e) {}
     try {
       for (let i = 0; i < nb.pages.length; i++) {
         const pg = nb.pages[i];
@@ -8006,12 +8027,12 @@ async function nbRestore(id) {
       }
     } catch (e) { list.innerHTML = '<p>Couldn’t read Google Drive — try again in a minute.</p>'; return; }
     if (!rows.length) { list.innerHTML = '<p>No older copies were found.</p>'; return; }
-    rows.sort((a, b) => a.i - b.i || (b.r.modifiedTime > a.r.modifiedTime ? 1 : -1));
+    rows.sort((a, b) => (b.lost ? 1 : 0) - (a.lost ? 1 : 0) || a.i - b.i || (b.r.modifiedTime > a.r.modifiedTime ? 1 : -1));
     const fmt = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     list.innerHTML = rows.map((x, k) => {
       const nowCount = (x.pg.elements || []).length, n = (x.page.elements || []).length;
       return `<div style="display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid rgba(128,128,128,.25);">
-        <span style="min-width:62px; font-weight:700;">Page ${x.i + 1}</span>
+        <span style="min-width:62px; font-weight:700;${x.lost ? ' color:#e5484d;' : ''}">${x.lost ? '⚠ Lost page' : 'Page ' + (x.i + 1)}</span>
         <span style="min-width:120px;">${fmt(x.r.modifiedTime)}</span>
         <span style="min-width:80px;${n > nowCount ? ' color:#1f9d55; font-weight:700;' : ''}">${n} item${n === 1 ? '' : 's'}${n > nowCount ? ' ▲' : ''}</span>
         <span style="flex:1; opacity:.8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" dir="auto">${escapeHtml(x.page.title || '')} ${escapeHtml(words(x.page))}</span>
@@ -8048,6 +8069,10 @@ async function nbRestore(id) {
       pushHistory();
       const idx = nb.pages.findIndex(p => p.id === x.pg.id);
       if (idx >= 0) nb.pages[idx] = Object.assign(page, { id: x.pg.id });
+      else {   // a lost page goes back in its place: right after the page that came before it
+        const at = x.prev ? nb.pages.findIndex(p => p.id === x.prev) + 1 : 0;
+        nb.pages.splice(at > 0 ? at : Math.min(x.i, nb.pages.length), 0, Object.assign(page, { id: x.pg.id }));
+      }
       syncActive && syncActive(); save(); closeModal();
       toast(`Page ${x.i + 1} brought back ✓${missing ? ` — ${missing} picture${missing === 1 ? '' : 's'} couldn’t be found` : ''}`);
       openNotebook(nb.id, x.i + 1);
