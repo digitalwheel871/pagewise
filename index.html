@@ -1060,6 +1060,7 @@
   .pg-len:hover { background: rgba(207,200,255,.15); }
   .pg-next { border: 0; background: #e3b341; color: #2a2410; font: 700 12px/1 Inter, sans-serif; padding: 5px 9px; border-radius: 999px; cursor: pointer; margin-left: 4px; }
   .ps-del { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; background: #e5484d; color: #fff; border: 2px solid #1d2420; font: 700 10px/16px Inter, sans-serif; text-align: center; cursor: pointer; z-index: 2; opacity: .85; }
+  .ps-ver { position: absolute; top: -7px; left: -7px; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 2px solid #1d2420; font: 12px/18px sans-serif; text-align: center; cursor: pointer; z-index: 2; }
   .ps-del:hover { opacity: 1; transform: scale(1.1); }
   .ps-item { position: relative; flex: none; border: 2px solid transparent; border-radius: 9px; padding: 3px; background: rgba(255,255,255,.06); cursor: pointer; }
   .ps-item:hover { border-color: rgba(255,255,255,.35); }
@@ -1857,7 +1858,7 @@
     <button class="drawer-close" id="drawerClose" aria-label="Close menu">✕</button>
   </div>
   <div class="drawer-label">Sections</div>
-  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:00 م</div>
+  <div id="pwVer" style="margin:-6px 6px 10px; font:600 12px/1.4 Inter, sans-serif; opacity:.6; flex:none;">Version: 28 Dec · 5:05 م</div>
   <div id="sectionList"></div>
 </aside>
 
@@ -5864,9 +5865,10 @@ function renderStrip() {
   document.body.classList.toggle('has-strip', !!show);
   if (!show) { if (strip) strip.remove(); return; }
   if (!strip) { strip = document.createElement('div'); strip.id = 'pageStrip'; document.body.appendChild(strip); }
-  strip.innerHTML = `<div class="ps-row">${pages.map((pg, i) => `<div role="button" tabindex="0" class="ps-item ${i === current - 1 ? 'on' : ''}" data-psgo="${i + 1}" title="Page ${i + 1}${pg.title ? ' — ' + escapeHtml(pg.title) : ''}"><span class="ps-del" data-psdel="${i + 1}" title="Delete page ${i + 1}">✕</span>${pageThumb(pg, 56)}<span class="ps-num">${i + 1}</span></div>`).join('')}
+  strip.innerHTML = `<div class="ps-row">${pages.map((pg, i) => `<div role="button" tabindex="0" class="ps-item ${i === current - 1 ? 'on' : ''}" data-psgo="${i + 1}" title="Page ${i + 1}${pg.title ? ' — ' + escapeHtml(pg.title) : ''}"><span class="ps-del" data-psdel="${i + 1}" title="Delete page ${i + 1}">✕</span>${activeNotebook() && activeNotebook().doc ? `<span class="ps-ver" data-psver="${i + 1}" title="Older copies of page ${i + 1}">🛟</span>` : ''}${pageThumb(pg, 56)}<span class="ps-num">${i + 1}</span></div>`).join('')}
     <button class="ps-add" data-psadd title="Add a page at the end">+</button></div>
     <div class="ps-side"><button class="ps-all" data-psall title="See all pages">⊞ All pages</button><span class="ps-count">${current} / ${pages.length}</span></div>`;
+  strip.querySelectorAll('[data-psver]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); const nb = activeNotebook(); if (nb) { rvOnlyPage = +b.dataset.psver; nbRestore(nb.id); } }));
   strip.querySelectorAll('[data-psdel]').forEach(b => b.addEventListener('click', e => {
     e.stopPropagation();
     const n = +b.dataset.psdel; if (!pages[n - 1]) return;
@@ -8001,14 +8003,15 @@ ITEM_ACTIONS.note = {
   },
 };
 // 🛟 Get back an older version of a note — Google Drive keeps the earlier copies of each page
-let rvShowAll = false;
+let rvShowAll = false, rvOnlyPage = 0;
 function nbRestoreAll(id) { rvShowAll = true; nbRestore(id); }
 async function nbRestore(id) {
   const wantAll = rvShowAll; rvShowAll = false;
+  const onlyPage = rvOnlyPage; rvOnlyPage = 0;   // from 🛟 on a page at the bottom: that page only
   const nb = notebooks.find(x => x.id === id); if (!nb) return;
   if (!DRIVE_MODE || !store.db) { toast('Older versions come from Google Drive — wait until it says “Saved”'); return; }
   const base = 'data/users/' + store.uid;
-  openModal(`<div class="modal-wide-mark"></div><div style="display:flex; align-items:center; gap:10px;"><h2 style="flex:1; margin:0;">🛟 Older versions — ${escapeHtml(nb.title || 'Note')}</h2><button data-close title="Close" aria-label="Close" style="width:34px; height:34px; border-radius:50%; border:0; background:#e5484d; color:#fff; font:700 16px/1 Inter, sans-serif; cursor:pointer; flex:none;">✕</button></div>
+  openModal(`<div class="modal-wide-mark"></div><div style="display:flex; align-items:center; gap:10px;"><h2 style="flex:1; margin:0;">🛟 Older versions — ${onlyPage ? 'Page ' + onlyPage + ' — ' : ''}${escapeHtml(nb.title || 'Note')}</h2><button data-close title="Close" aria-label="Close" style="width:34px; height:34px; border-radius:50%; border:0; background:#e5484d; color:#fff; font:700 16px/1 Inter, sans-serif; cursor:pointer; flex:none;">✕</button></div>
     <p style="margin:0 0 8px; opacity:.8;">Each line is a copy Google Drive kept. Press <b>Bring back</b> on the one you want — what is there now stays as a copy too, so nothing is lost.</p>
     <div id="rvView" hidden style="margin:0 0 10px; border-radius:10px; background:#1b211e; padding:10px;">
       <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;"><b id="rvViewT" style="flex:1;"></b><button class="btn-yellow" id="rvViewBack" style="padding:6px 12px;">Bring back this one</button><button class="btn-soft" id="rvViewX" style="padding:6px 12px;">✕ Close view</button></div>
@@ -8057,6 +8060,7 @@ async function nbRestore(id) {
     if (!rows.length) { list.innerHTML = '<p>No older copies were found.</p>'; return; }
     rows.sort((a, b) => (b.lost ? 1 : 0) - (a.lost ? 1 : 0) || a.i - b.i || (b.r.modifiedTime > a.r.modifiedTime ? 1 : -1));
     // simple list: only copies that hold MORE than the page has now, one per size, the fullest first (the rest behind "Show all")
+    if (onlyPage) { const keep = rows.filter(x => !x.lost && x.i === onlyPage - 1); rows.length = 0; rows.push(...keep); }
     const allRows = rows.slice();
     const simple = []; const seenSize = new Set();
     rows.forEach(x => {
@@ -8097,7 +8101,7 @@ async function nbRestore(id) {
       const W = vbox.clientWidth || 700, sc = Math.min(1, W / 780);
       vbox.innerHTML = `<div style="position:relative; width:780px; height:${H}px; transform:scale(${sc}); transform-origin:0 0; pointer-events:none; margin-bottom:${-H * (1 - sc)}px;">
         ${x.page.title ? `<div style="font:600 18px Inter, sans-serif; padding:8px 12px; border-bottom:3px solid #4a4640;" dir="auto">${escapeHtml(x.page.title)}</div>` : ''}
-        <div class="canvas" style="position:relative; height:${H}px; background:${x.page.bgColor || '#fffdf9'};">${els.map(e => renderElement(e)).join('')}</div></div>`;
+        <div class="canvas" style="position:relative; height:${H}px; background:${x.page.bgColor || '#fffdf9'};">${els.map(e => renderElement(e)).join('')}${Array.from({ length: Math.floor(H / (PDF_RATIO * 780)) }, (_, k) => `<div class="pdf-cut" style="top:${Math.round((k + 1) * PDF_RATIO * 780 - (x.page.title ? 50 : 0))}px;"><span>End of PDF page ${k + 1}</span></div>`).join('')}</div></div>`;
       selectedId = keepSel;
       vbox.scrollTop = 0;
     }));
